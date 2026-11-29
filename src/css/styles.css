@@ -1578,6 +1578,7 @@ button.toggle-btn.active:hover {
 
 .program-number-manual {
   width: 3.5rem;
+  cursor: ns-resize;
 }
 
 .shared-channel, .shared-channel:hover, .shared-channel:focus {
@@ -2193,6 +2194,10 @@ kbd {
 
 .w-4 {
   width: 1rem;
+}
+
+.w-19 {
+  width: 4.75rem;
 }
 
 .w-20 {

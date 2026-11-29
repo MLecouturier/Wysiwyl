@@ -20,6 +20,7 @@ import { updateZonesLabel, cycleZonesDisplayMode } from './model.js';
 import { synthDisplayName, setPlayButtonState, setSynthPlaying } from './model.js';
 import { applySynthInfoCollapsed, toggleSynthInfoCollapsed, updateNoteRangeInfo } from './model.js';
 import { isWheelNotch, getTrackpadThreshold } from '../audio/stepper.js';
+import { attachVerticalDrag } from '../core/drag-value.js';
 import { sendProgramSelection, updateProgramDisplay } from './model.js';
 import {
     eraseSynthCursor, drawRangeHighlight, clearRangeHighlight, redrawAllHighlights,
@@ -544,6 +545,12 @@ export function createSynthElement(id, cfg = null) {
         adjustSynthVolume(-steps);
     };
     volumeInput.addEventListener('change', sendSynthVolume);
+    // Vertical click-and-drag: the value previews live (the tab's volume
+    // bar follows) and is committed once, on release.
+    attachVerticalDrag(volumeInput, {
+        min: 0, max: 127, step: 1, defaultValue: 127,
+        onPreview: v => setTabVolumeBar(tab, v),
+    });
     tab.addEventListener('wheel', onVolumeWheel, { passive: false });
     // Mute button (the speaker icon): same toggle as the Alt+1-8 shortcut
     el.querySelector('.synth-mute').addEventListener('click', () => toggleSynthMute(id));
@@ -576,8 +583,10 @@ export function createSynthElement(id, cfg = null) {
     // programs learned from the MIDI input.
     el.querySelector('.program-bank-manual')
         .addEventListener('change', () => sendProgramSelection(id, el));
-    el.querySelector('.program-number-manual')
-        .addEventListener('change', () => sendProgramSelection(id, el));
+    const programNumberInput = el.querySelector('.program-number-manual');
+    programNumberInput.addEventListener('change', () => sendProgramSelection(id, el));
+    // Vertical click-and-drag; an empty field starts from program 1.
+    attachVerticalDrag(programNumberInput, { min: 1, max: 128, step: 1, defaultValue: 1 });
     updateProgramDisplay(el);
     el.querySelector('.synth-rewind').addEventListener('click', () => {
         invoke('reset_synth_cursor', { id })
@@ -893,6 +902,8 @@ export function createSynthElement(id, cfg = null) {
         invoke('set_synth_chance_probability', { id, probability })
             .catch(err => console.error('Error in set_synth_chance_probability:', err));
     });
+    // Vertical click-and-drag, stepped by 5 like the field's own step.
+    attachVerticalDrag(chanceProbInput, { min: 1, max: 100, step: 5, defaultValue: 100 });
 
     // ---- R/G/B channel toggles (polyphonic mode) ----
     el.querySelectorAll('.synth-channel-toggle').forEach(toggleBtn => {

@@ -310,7 +310,7 @@ $synth-title-width: 16rem;
 }
 
 .program-bank-manual { width: 3rem; cursor: pointer; }
-.program-number-manual { width: 3.5rem; }
+.program-number-manual { width: 3.5rem; cursor: ns-resize; }
 
 // Amber border on the MIDI channel select and the volume input when the
 // (port, channel) pair is shared with another synth: CC 7 addresses the
