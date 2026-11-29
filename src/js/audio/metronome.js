@@ -4,6 +4,7 @@
 import { t } from '../core/i18n.js';
 import { clampBpm } from '../core/utils.js';
 import { appEvents } from '../core/state.js';
+import { createMetronomeLead } from './metronome-lead.js';
 
 // Metronome domain: the BPM controls, the tick LED and the DAW-sync /
 // master-clock badge. Owns the BPM input; the caller injects the
@@ -40,6 +41,9 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
     let running = false;
     let synced = false;
     let master = false;
+    // Last beat applied to the display: the lead may show a beat ahead of the
+    // authoritative tick, which then becomes a no-op (see applyBeat).
+    let lastShownBeat = -1;
 
     const getBpm = () => clampBpm(bpmInput.value);
 
@@ -72,6 +76,7 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
             running = await invoke('is_metronome_running').catch(() => false);
             if (running) return;
         }
+        resetBeatDisplay();
         await pushBpm(getBpm());
         await invoke('start_metronome');
         running = true;
@@ -93,6 +98,7 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
             return;
         }
         running = false;
+        resetBeatDisplay();
         onIdle?.();
     }
 
@@ -268,15 +274,39 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
             });
     }
 
-    // Listens to the beat events emitted by the Rust backend: one per beat
-    // of the time signature, carrying the position in the measure.
-    listen('metronome-tick', (event) => {
-        const { beat_in_bar: beatInBar, beats_per_bar: beats } = event.payload ?? {};
+    // Applies a beat to the whole display (ring, LED, armed-synth pulse).
+    // Idempotent per beat: the lead may have shown it already (scheduled
+    // ahead), in which case the authoritative tick is a no-op.
+    function applyBeat(beat, beatInBar, beats) {
+        if (Number.isFinite(beat) && beat <= lastShownBeat) return;
+        if (Number.isFinite(beat)) lastShownBeat = beat;
         if (Number.isFinite(beats)) setBeatsPerBar(beats);
         if (Number.isFinite(beatInBar)) highlightBeat(beatInBar);
         metronomeLed.classList.add('active');
         setTimeout(() => metronomeLed.classList.remove('active'), 100);
         pulseArmedSynths();
+    }
+
+    // Forgets the displayed beat and drops any pending lead draw: the beat
+    // counter restarts at 0 on every (re)start, and a draw scheduled before a
+    // stop must not fire afterwards.
+    function resetBeatDisplay() {
+        lastShownBeat = -1;
+        lead.cancelAll();
+    }
+
+    // Lights the beat slightly ahead of the sound, like the synth cursors:
+    // the backend announces the next beat (`metronome-upcoming`) with its due
+    // instant and this draws it at `due - cursor_lead_ms`.
+    const lead = createMetronomeLead({ draw: applyBeat });
+    lead.clock.start();
+
+    // Listens to the beat events emitted by the Rust backend: one per beat
+    // of the time signature, carrying the position in the measure. The tick is
+    // authoritative and corrects the lead if its announcement was lost.
+    listen('metronome-tick', (event) => {
+        const { beat, beat_in_bar: beatInBar, beats_per_bar: beats } = event.payload ?? {};
+        applyBeat(beat, beatInBar, beats);
     });
 
     // DAW sync and master clock: while an external MIDI clock (24 ppqn)
@@ -299,10 +329,11 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
         getInput: () => bpmInput,
         ensureStarted,
         stopIfIdle,
-        markStopped: () => { running = false; },
+        markStopped: () => { running = false; resetBeatDisplay(); },
         isRunning: () => running,
         refreshBadge,
         setBeatsPerBar,
+        setLeadMs: lead.setLeadMs,
     };
 }
 

@@ -105,6 +105,25 @@ pub struct MetronomeBeat {
     pub downbeat: bool,
 }
 
+/// Payload of `metronome-upcoming`: the next beat boundary, announced in
+/// advance with its absolute due instant so the frontend can light its LED /
+/// beat ring slightly ahead of the sound — the same trick `synth-pixel-upcoming`
+/// plays for the playback cursor. Emitted on each beat boundary for the
+/// following one; the authoritative `metronome-tick` still corrects the
+/// display.
+#[derive(Serialize, Clone)]
+pub struct MetronomeUpcoming {
+    pub beat: u64,
+    pub beat_in_bar: u64,
+    pub beats_per_bar: u64,
+    /// Absolute due instant of the announced beat, epoch ms (f64), derived
+    /// from the planned wake timeline — never a relative delay.
+    pub due_at_ms: f64,
+    /// Current duration of one beat unit, in ms, recomputed on every emission
+    /// (the tempo can change between two beats, notably in DAW sync mode).
+    pub step_ms: f64,
+}
+
 /// Payload of `metronome-sync`: only the fields relevant to the transition
 /// are set (all optional, absent from the JSON when `None`).
 #[derive(Serialize, Clone, Default)]
@@ -2076,6 +2095,23 @@ fn next_step_announcement(
     Some((due_at_ms, step.as_secs_f64() * 1000.0))
 }
 
+/// Absolute due instant (epoch ms) of the next beat boundary, derived from the
+/// planned wake timeline: `unit` wakes per beat unit, `wake` the current wake.
+/// Right on a beat boundary (`wake % unit == 0`) the next one is `unit` wakes
+/// away. `now_epoch_ms`/`now` are passed in so the math is testable.
+fn next_beat_due_at_ms(
+    unit: u64,
+    wake: u64,
+    base: Instant,
+    period: Duration,
+    now_epoch_ms: f64,
+    now: Instant,
+) -> f64 {
+    let k = unit - (wake % unit); // 1..=unit; `unit` right on a beat boundary
+    let due = base + period * k as u32;
+    now_epoch_ms + due.saturating_duration_since(now).as_secs_f64() * 1000.0
+}
+
 /// Advances one playing synth by one wake of the master grid: start sync,
 /// tempo accumulator, master-tempo quantize, and the step itself.
 fn tick_synth(
@@ -2330,6 +2366,22 @@ fn run_metronome(
         // locks: the config lock is never nested under them (locks.rs).
         let tick = TickConfig::read(app);
 
+        // Planned timing of this wake, for the next-step / next-beat
+        // announcements: the exact pacer deadline on the internal/master
+        // timeline, or the present when the wakes follow an external MIDI
+        // clock (its next instant is only estimated from the smoothed tempo).
+        // The period is re-read live so a tempo change is reflected on the
+        // next emission.
+        let wake_period = Duration::from_nanos(wake_period_ns(bpm.load(Ordering::Relaxed)));
+        let wake_base = Some(WakeBase {
+            base: if clock_mode {
+                Instant::now()
+            } else {
+                pacer.next
+            },
+            period: wake_period,
+        });
+
         // Beat boundary of the current time signature (the beat unit is the
         // signature's denominator note): report the position in the measure
         // to the UI. One event per beat, never per wake. The absolute beat
@@ -2355,27 +2407,31 @@ fn run_metronome(
                     downbeat: beat_in_bar == 0,
                 },
             );
+            // Announce the next beat ahead of the sound (the frontend lights
+            // the LED / ring at `due - cursor_lead_ms`): the same predictive
+            // trick as `synth-pixel-upcoming` for the playback cursor. The
+            // tick above stays authoritative and corrects the display.
+            if let Some(wb) = wake_base {
+                let next_beat = beat + 1;
+                let due_at_ms =
+                    next_beat_due_at_ms(unit, wake, wb.base, wb.period, epoch_ms(), Instant::now());
+                let _ = app.emit(
+                    "metronome-upcoming",
+                    MetronomeUpcoming {
+                        beat: next_beat,
+                        beat_in_bar: next_beat % beats_per_bar,
+                        beats_per_bar,
+                        due_at_ms,
+                        step_ms: wb.period.as_secs_f64() * unit as f64 * 1000.0,
+                    },
+                );
+            }
         }
 
         // --- Advancing active synths over the image ---
         let image_state = app.state::<ImageState>();
         let synth_state = app.state::<SynthState>();
         let midi_state = app.state::<MidiState>();
-
-        // Planned timing of this wake, for the next-step announcement: the
-        // exact pacer deadline on the internal/master timeline, or the
-        // present when the wakes follow an external MIDI clock (its next
-        // instant is only estimated from the smoothed tempo). The period is
-        // re-read live so a tempo change is reflected on the next emission.
-        let wake_period = Duration::from_nanos(wake_period_ns(bpm.load(Ordering::Relaxed)));
-        let wake_base = Some(WakeBase {
-            base: if clock_mode {
-                Instant::now()
-            } else {
-                pacer.next
-            },
-            period: wake_period,
-        });
 
         // Image then synths, in the mandated order (see locks.rs): this
         // loop holds both while stepping every synth.
@@ -2801,6 +2857,23 @@ mod tests {
             next_step_announcement(false, 0.0, 1.0, 0, 0, past, period, 1_000_000.0, base).unwrap();
         assert!((step_ms - 480.0).abs() < 1e-9);
         assert!((due_at_ms - 1_000_380.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn next_beat_due_at_ms_points_at_the_next_boundary() {
+        let base = Instant::now();
+        let period = Duration::from_millis(40);
+        // 4/4 → 12 wakes per beat. Right on a beat boundary, the next beat is
+        // a full beat away (12 × 40 ms = 480 ms).
+        let due = next_beat_due_at_ms(12, 12, base, period, 1_000_000.0, base);
+        assert!((due - 1_000_480.0).abs() < 1e-6);
+        // Mid-beat (3 wakes in) the next boundary is 9 wakes away (360 ms).
+        let due = next_beat_due_at_ms(12, 3, base, period, 1_000_000.0, base);
+        assert!((due - 1_000_360.0).abs() < 1e-6);
+        // A base in the past yields the remaining time, not the full beat.
+        let past = base - Duration::from_millis(100);
+        let due = next_beat_due_at_ms(12, 12, past, period, 1_000_000.0, base);
+        assert!((due - 1_000_380.0).abs() < 1e-6);
     }
 
     #[test]

@@ -157,6 +157,9 @@ function applyConfig(config) {
     // Cursor lead: how far ahead of the sound the playhead is drawn (0 =
     // the historical behavior, the cursor follows the played pixel)
     cursorLead.setLeadMs(config.cursor_lead_ms);
+    // The metronome tick display (LED, ring, armed-synth pulse) follows the
+    // same visual-vs-sound offset as the playback cursors
+    metronome.setLeadMs(config.cursor_lead_ms);
 }
 
 invoke('get_config').then(config => {
