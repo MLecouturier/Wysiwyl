@@ -2830,10 +2830,18 @@ mod tests {
     fn next_step_announcement_skips_the_one_shot_end() {
         // End of a one-shot sequence: no pixel is played next, no announcement
         let now = Instant::now();
-        assert!(
-            next_step_announcement(true, 0.0, 1.0, 0, 0, now, Duration::from_millis(40), 0.0, now)
-                .is_none()
-        );
+        assert!(next_step_announcement(
+            true,
+            0.0,
+            1.0,
+            0,
+            0,
+            now,
+            Duration::from_millis(40),
+            0.0,
+            now
+        )
+        .is_none());
     }
 
     #[test]
@@ -3550,11 +3558,20 @@ mod tests {
         assert_eq!(quantize_period_wakes(0.5, TimeSignature::FourFour), 48);
         assert_eq!(quantize_period_wakes(0.75, TimeSignature::FourFour), 48);
         assert_eq!(quantize_period_wakes(1.25, TimeSignature::FourFour), 48);
-        assert_eq!(quantize_period_wakes(2.0 / 3.0, TimeSignature::FourFour), 72);
-        assert_eq!(quantize_period_wakes(4.0 / 3.0, TimeSignature::FourFour), 72);
+        assert_eq!(
+            quantize_period_wakes(2.0 / 3.0, TimeSignature::FourFour),
+            72
+        );
+        assert_eq!(
+            quantize_period_wakes(4.0 / 3.0, TimeSignature::FourFour),
+            72
+        );
         // 3/4 (bar = 36 wakes): a 2/3 cycle already divides the bar
         assert_eq!(quantize_period_wakes(1.0, TimeSignature::ThreeFour), 36);
-        assert_eq!(quantize_period_wakes(2.0 / 3.0, TimeSignature::ThreeFour), 36);
+        assert_eq!(
+            quantize_period_wakes(2.0 / 3.0, TimeSignature::ThreeFour),
+            36
+        );
         // 7/8 (bar = 7 × 6 = 42 wakes): a whole number of beats needs 48
         assert_eq!(quantize_period_wakes(1.0, TimeSignature::SevenEight), 48);
         // 6/8 (bar = 6 × 6 = 36 wakes)
@@ -3591,7 +3608,12 @@ mod tests {
     /// step fired at `start`, returning the wake of every step. Mirrors the
     /// anchor in `tick_synth`: on a period boundary the step is forced and the
     /// phase reset, otherwise the step rate is accumulated.
-    fn simulate_quantized(ratio: f64, signature: TimeSignature, start: u64, wakes: u64) -> Vec<u64> {
+    fn simulate_quantized(
+        ratio: f64,
+        signature: TimeSignature,
+        start: u64,
+        wakes: u64,
+    ) -> Vec<u64> {
         let period = quantize_period_wakes(ratio, signature);
         let step_ratio = quantized_ratio(ratio, period);
         let mut acc = 0.0f64;
@@ -3619,8 +3641,12 @@ mod tests {
         // ratio, including 5/4 whose step spacing is not a whole wake.
         for &ratio in &crate::state::TEMPO_RATIOS {
             let period = quantize_period_wakes(ratio, TimeSignature::FourFour);
-            let steps =
-                simulate_quantized(ratio, TimeSignature::FourFour, WAKES_PER_BEAT, 8 * period + 1);
+            let steps = simulate_quantized(
+                ratio,
+                TimeSignature::FourFour,
+                WAKES_PER_BEAT,
+                8 * period + 1,
+            );
             let mut boundary = period;
             while boundary <= 8 * period {
                 assert!(
@@ -3634,8 +3660,12 @@ mod tests {
         // gaps after the first correction (5/4 = 9.6 wakes alternates 9/10).
         for &ratio in &[0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5] {
             let period = quantize_period_wakes(ratio, TimeSignature::FourFour);
-            let steps =
-                simulate_quantized(ratio, TimeSignature::FourFour, WAKES_PER_BEAT, 8 * period + 1);
+            let steps = simulate_quantized(
+                ratio,
+                TimeSignature::FourFour,
+                WAKES_PER_BEAT,
+                8 * period + 1,
+            );
             let after: Vec<u64> = steps.iter().copied().filter(|&s| s >= period).collect();
             let gaps: Vec<u64> = after.windows(2).map(|w| w[1] - w[0]).collect();
             assert!(
