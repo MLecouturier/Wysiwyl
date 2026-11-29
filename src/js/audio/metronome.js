@@ -473,7 +473,11 @@ export function createLaunchQuantize() {
     // Reflects a mode without pushing it back (startup, session load).
     function hydrate(value) {
         mode = LAUNCH_MODES.includes(value) ? value : 'beat';
-        buttons.forEach(btn => btn.classList.toggle('active', btn.dataset.mode === mode));
+        buttons.forEach(btn => {
+            const active = btn.dataset.mode === mode;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
     }
 
     function select(next) {

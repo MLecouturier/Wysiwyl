@@ -1125,15 +1125,16 @@ button.toggle-btn.active:hover {
 }
 
 .launch-quantize-btn {
-  min-width: 2.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
   height: 1.75rem;
-  padding: 0 0.375rem;
+  padding: 0 0.25rem;
   border: none;
   border-left: 1px solid #333;
   background: none;
   color: #ccc;
-  font-size: 0.7rem;
-  text-transform: uppercase;
   cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
@@ -1146,6 +1147,9 @@ button.toggle-btn.active:hover {
 .launch-quantize-btn.active {
   background-color: #3a7bd5;
   color: #fff;
+}
+.launch-quantize-btn .material-symbols-outlined {
+  font-size: 1.125rem;
 }
 
 .synth-list-body {

@@ -96,10 +96,10 @@
     "stopAllLabel": "Pause All",
     "panic": "Kill switch: stop everything and cut all notes",
     "add": "Add a synthesizer",
-    "launchQuantize": "Launch quantization: a started synth waits for the next beat (Beat) or bar (Bar) before its first note; Off starts immediately.",
-    "launchOff": "Off",
-    "launchBeat": "Beat",
-    "launchBar": "Bar"
+    "launchQuantize": "Launch quantization: a started synth waits for the next beat or bar before its first note; the immediate mode starts without waiting.",
+    "launchOff": "Start immediately (no quantization)",
+    "launchBeat": "Start on the next beat",
+    "launchBar": "Start on the next bar"
   },
   "config": {
     "openFile": "Open the configuration file (applies on restart)",

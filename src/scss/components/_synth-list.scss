@@ -99,15 +99,16 @@
 }
 
 .launch-quantize-btn {
-    min-width: 2.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2rem;
     height: 1.75rem;
-    padding: 0 .375rem;
+    padding: 0 .25rem;
     border: none;
     border-left: 1px solid $color-border;
     background: none;
     color: $color-text-secondary;
-    font-size: .7rem;
-    text-transform: uppercase;
     cursor: pointer;
     transition: background-color $transition-fast, color $transition-fast;
 
@@ -119,6 +120,8 @@
         background-color: $color-accent;
         color: #fff;
     }
+
+    .material-symbols-outlined { font-size: 1.125rem; }
 }
 
 .synth-list-body {

@@ -96,10 +96,10 @@
     "stopAllLabel": "Tout arrêter",
     "panic": "Kill switch : tout arrêter et couper les notes",
     "add": "Ajouter un synthétiseur",
-    "launchQuantize": "Quantification du lancement : un synthé démarré attend le prochain temps (Temps) ou la prochaine mesure (Mesure) avant sa première note ; Off démarre immédiatement.",
-    "launchOff": "Off",
-    "launchBeat": "Temps",
-    "launchBar": "Mesure"
+    "launchQuantize": "Quantification du lancement : un synthé démarré attend le prochain temps ou la prochaine mesure avant sa première note ; le mode immédiat démarre sans attendre.",
+    "launchOff": "Démarrer immédiatement (sans quantification)",
+    "launchBeat": "Démarrer au prochain temps",
+    "launchBar": "Démarrer à la prochaine mesure"
   },
   "config": {
     "openFile": "Ouvrir le fichier de configuration (au redémarrage)",
