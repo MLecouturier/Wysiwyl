@@ -497,15 +497,6 @@ $synth-title-width: 16rem;
     width: 2.75rem;
 }
 
-// Quantize resync period, next to its toggle: greyed out while the
-// quantize is disabled (the value is kept).
-.synth-quantize-tempo {
-    @extend %synth-wheel-input;
-    width: 2rem;
-
-    &.inactive { opacity: .45; }
-}
-
 // Chance play probability, next to its toggle: greyed out while the chance
 // is disabled (the value is kept).
 .synth-chance-probability {

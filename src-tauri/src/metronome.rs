@@ -1137,6 +1137,8 @@ fn step_synth_once(
             synth.playback.end_pending,
             next_accumulator,
             timing.step_ratio,
+            timing.quantize_period,
+            timing.wake,
             timing.base,
             timing.period,
             epoch_ms(),
@@ -1187,26 +1189,29 @@ fn ratio_cycle_beats(ratio: f64) -> u64 {
     1
 }
 
-/// Effective master-tempo quantize period, in beats: the user's period
-/// rounded up to the next multiple of the ratio's cycle, so the period holds
-/// a whole number of the synth's steps and a resync boundary always lands on
-/// a natural step.
-fn effective_quantize_period(ratio: f64, beats: u8) -> u64 {
-    let cycle = ratio_cycle_beats(ratio);
-    let beats = beats.max(1) as u64;
-    beats.div_ceil(cycle) * cycle
+/// Effective master-tempo quantize period, in wakes: the bar length rounded
+/// up to the next multiple of the ratio's cycle, so the period holds a whole
+/// number of the synth's steps and a resync boundary always lands on a
+/// natural step. Working in wakes keeps it exact for every signature: the bar
+/// is `numerator × wakes_per_unit`, which is not a whole number of beats in
+/// x/8 (7/8 is 3.5 beats), while the wake grid represents it exactly.
+fn quantize_period_wakes(ratio: f64, signature: TimeSignature) -> u64 {
+    let cycle_wakes = ratio_cycle_beats(ratio) * WAKES_PER_BEAT;
+    let bar = bar_wakes(signature).max(1);
+    bar.div_ceil(cycle_wakes) * cycle_wakes
 }
 
 /// Step rate used while the quantize is on: the stored ratio snapped to the
-/// exact fraction that divides the effective period into a whole number of
-/// steps (`n / period`). Feeding this to the accumulator spreads the whole
-/// period's timing offset evenly over its `n` steps — the last one landing
-/// on the boundary — instead of holding a single step there. For the
-/// approximate UI decimals (0.66, 1.33) this is a sub-wake speed-up
-/// (`2/3`, `4/3`); for exact ratios it is the ratio itself.
-fn quantized_ratio(ratio: f64, beats: u8) -> f64 {
-    let period = effective_quantize_period(ratio, beats) as f64;
-    (ratio * period).round().max(1.0) / period
+/// exact fraction that divides the period into a whole number of steps
+/// (`n / period`). Feeding this to the accumulator spaces the period's steps
+/// evenly — the last one landing on the boundary — instead of holding a
+/// single step there. For the approximate UI decimals (0.66, 1.33) this is a
+/// sub-wake speed-up (`2/3`, `4/3`); for exact ratios it is the ratio itself.
+fn quantized_ratio(ratio: f64, period_wakes: u64) -> f64 {
+    let steps = (ratio * period_wakes as f64 / WAKES_PER_BEAT as f64)
+        .round()
+        .max(1.0);
+    steps * WAKES_PER_BEAT as f64 / period_wakes as f64
 }
 
 thread_local! {
@@ -2004,6 +2009,11 @@ struct WakeTiming {
     base: Instant,
     period: Duration,
     step_ratio: f64,
+    /// Quantize period in wakes (0 when the quantize is off) and the current
+    /// wake: used to clamp the next-step announcement to the next phase
+    /// anchor, where a step is forced (see `tick_synth`).
+    quantize_period: u64,
+    wake: u64,
 }
 
 /// Number of wakes until the next step, from the post-step tempo accumulator
@@ -2043,6 +2053,8 @@ fn next_step_announcement(
     end_pending: bool,
     accumulator: f64,
     step_ratio: f64,
+    quantize_period: u64,
+    wake: u64,
     base: Instant,
     period: Duration,
     now_epoch_ms: f64,
@@ -2051,7 +2063,13 @@ fn next_step_announcement(
     if end_pending {
         return None;
     }
-    let k = wakes_until_next_step(accumulator, step_ratio);
+    let mut k = wakes_until_next_step(accumulator, step_ratio);
+    // Quantize: the next phase anchor forces a step on its boundary, so the
+    // next step never comes later than that boundary.
+    if quantize_period > 0 {
+        let to_boundary = quantize_period - (wake % quantize_period);
+        k = k.min(to_boundary);
+    }
     let step = period * k as u32;
     let due = base + step;
     let due_at_ms = now_epoch_ms + due.saturating_duration_since(now).as_secs_f64() * 1000.0;
@@ -2069,11 +2087,19 @@ fn tick_synth(
     wake: u64,
     wake_base: Option<WakeBase>,
 ) {
+    // Quantize period, in wakes: the bar rounded up to a multiple of the
+    // ratio's cycle (see quantize_period_wakes). 0 when the quantize is off.
+    let quantize_period = if synth.config.quantize {
+        quantize_period_wakes(synth.config.tempo_ratio, tick.time_signature)
+    } else {
+        0
+    };
     // Step rate of the synth's own tempo: the ratio, snapped to the exact
-    // quantize fraction when the quantize is on (see quantized_ratio). Used
-    // both by the accumulator below and by the next-step announcement.
-    let step_ratio = if synth.config.quantize {
-        quantized_ratio(synth.config.tempo_ratio, synth.config.quantize_beats)
+    // fraction dividing the period when the quantize is on (see
+    // quantized_ratio). Used by the accumulator, the phase anchor, and the
+    // next-step announcement.
+    let step_ratio = if quantize_period > 0 {
+        quantized_ratio(synth.config.tempo_ratio, quantize_period)
     } else {
         synth.config.tempo_ratio
     };
@@ -2081,6 +2107,8 @@ fn tick_synth(
         base: b.base,
         period: b.period,
         step_ratio,
+        quantize_period,
+        wake,
     });
 
     // Launch gate: a synth just started has not played its first pixel yet
@@ -2119,32 +2147,31 @@ fn tick_synth(
         return;
     }
 
+    // Master-tempo quantize: on a period boundary the phase is anchored — a
+    // step is forced on the boundary and the phase restarts there. This is
+    // what locks the synth's grid on the master: from an off-grid start the
+    // first boundary advances (or delays) the grid by less than one step,
+    // then every later boundary is already aligned, so the anchor is a
+    // no-op. The step rate is the exact fraction dividing the period (see
+    // quantized_ratio), so the period's steps stay evenly spaced.
+    let on_boundary = quantize_period > 0 && wake.is_multiple_of(quantize_period);
+
     // Tempo desynchronization: each wake adds a twelfth of the synth's
     // step rate to its accumulator (one beat = 12 wakes); the synth
     // advances when at least one full step has accumulated (e.g. ratio
-    // 0.5 = one pixel every two beats). While the quantize is on the rate
-    // is snapped to the exact fraction dividing the resync period into a
-    // whole number of steps, which spreads the period's timing offset
-    // evenly over its notes (see quantized_ratio).
-    synth.playback.tempo_accumulator += step_ratio / WAKES_PER_BEAT as f64;
+    // 0.5 = one pixel every two beats). On a boundary the step is forced
+    // instead of accumulated.
+    if on_boundary {
+        synth.playback.tempo_accumulator = 1.0;
+    } else {
+        synth.playback.tempo_accumulator += step_ratio / WAKES_PER_BEAT as f64;
+    }
     if synth.playback.tempo_accumulator < 1.0 - ACC_EPSILON {
         return;
     }
 
-    // Effective quantize period, in master beats: the user's period
-    // rounded up to the ratio's cycle, so a boundary always coincides with
-    // a natural step of the synth (see effective_quantize_period).
-    let quantize_period = if synth.config.quantize {
-        effective_quantize_period(synth.config.tempo_ratio, synth.config.quantize_beats)
-    } else {
-        0
-    };
-
-    // On a resync boundary the accumulator is reset cleanly (a fresh
-    // phase anchor); otherwise the step is consumed and the fractional
-    // overshoot carries over to the next step.
-    let on_boundary =
-        synth.config.quantize && wake.is_multiple_of(quantize_period * WAKES_PER_BEAT);
+    // The fractional overshoot carries over to the next step, except on a
+    // boundary where the phase is reset cleanly (a fresh anchor).
     let carry = if on_boundary {
         0.0
     } else {
@@ -2763,7 +2790,7 @@ mod tests {
         let period = Duration::from_millis(40);
         // Ratio 1.0, fresh accumulator: 12 wakes of 40 ms → 480 ms step
         let (due_at_ms, step_ms) =
-            next_step_announcement(false, 0.0, 1.0, base, period, 1_000_000.0, base).unwrap();
+            next_step_announcement(false, 0.0, 1.0, 0, 0, base, period, 1_000_000.0, base).unwrap();
         assert!((step_ms - 480.0).abs() < 1e-9);
         // The due instant is the planned base + the step duration (absolute)
         assert!((due_at_ms - 1_000_480.0).abs() < 1e-6);
@@ -2771,9 +2798,21 @@ mod tests {
         // A base in the past yields the remaining time, not the full step
         let past = base - Duration::from_millis(100);
         let (due_at_ms, step_ms) =
-            next_step_announcement(false, 0.0, 1.0, past, period, 1_000_000.0, base).unwrap();
+            next_step_announcement(false, 0.0, 1.0, 0, 0, past, period, 1_000_000.0, base).unwrap();
         assert!((step_ms - 480.0).abs() < 1e-9);
         assert!((due_at_ms - 1_000_380.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn next_step_announcement_clamps_to_the_quantize_boundary() {
+        let base = Instant::now();
+        let period = Duration::from_millis(40);
+        // Quantize on with a 48-wake period: the next boundary is 3 wakes
+        // away, sooner than the natural next step (12 wakes), so the
+        // announcement points at the boundary.
+        let (_, step_ms) =
+            next_step_announcement(false, 0.0, 1.0, 48, 45, base, period, 0.0, base).unwrap();
+        assert!((step_ms - 120.0).abs() < 1e-9);
     }
 
     #[test]
@@ -2792,7 +2831,7 @@ mod tests {
         // End of a one-shot sequence: no pixel is played next, no announcement
         let now = Instant::now();
         assert!(
-            next_step_announcement(true, 0.0, 1.0, now, Duration::from_millis(40), 0.0, now)
+            next_step_announcement(true, 0.0, 1.0, 0, 0, now, Duration::from_millis(40), 0.0, now)
                 .is_none()
         );
     }
@@ -3504,89 +3543,104 @@ mod tests {
     }
 
     #[test]
-    fn effective_period_rounds_up_to_the_ratio_cycle() {
-        // Cycle 3 (2/3, 4/3): N = 4 rounds up to 6, N = 3 stays 3, N = 8 → 9
-        assert_eq!(effective_quantize_period(2.0 / 3.0, 4), 6);
-        assert_eq!(effective_quantize_period(4.0 / 3.0, 4), 6);
-        assert_eq!(effective_quantize_period(0.66, 4), 6);
-        assert_eq!(effective_quantize_period(2.0 / 3.0, 3), 3);
-        assert_eq!(effective_quantize_period(2.0 / 3.0, 8), 9);
-        // Cycle 2 (1/2, 3/2) and 4 (3/4, 5/4): N = 4 already aligns
-        assert_eq!(effective_quantize_period(0.5, 4), 4);
-        assert_eq!(effective_quantize_period(1.5, 4), 4);
-        assert_eq!(effective_quantize_period(0.75, 4), 4);
-        // Cycle 1 (ratio 1): the user's period is kept as-is
-        assert_eq!(effective_quantize_period(1.0, 4), 4);
-        assert_eq!(effective_quantize_period(1.0, 1), 1);
+    fn quantize_period_rounds_the_bar_up_to_the_ratio_cycle() {
+        // 4/4 (bar = 48 wakes): cycle 1/2/4 divide the bar, cycle 3 rounds the
+        // bar up to 6 beats (72 wakes)
+        assert_eq!(quantize_period_wakes(1.0, TimeSignature::FourFour), 48);
+        assert_eq!(quantize_period_wakes(0.5, TimeSignature::FourFour), 48);
+        assert_eq!(quantize_period_wakes(0.75, TimeSignature::FourFour), 48);
+        assert_eq!(quantize_period_wakes(1.25, TimeSignature::FourFour), 48);
+        assert_eq!(quantize_period_wakes(2.0 / 3.0, TimeSignature::FourFour), 72);
+        assert_eq!(quantize_period_wakes(4.0 / 3.0, TimeSignature::FourFour), 72);
+        // 3/4 (bar = 36 wakes): a 2/3 cycle already divides the bar
+        assert_eq!(quantize_period_wakes(1.0, TimeSignature::ThreeFour), 36);
+        assert_eq!(quantize_period_wakes(2.0 / 3.0, TimeSignature::ThreeFour), 36);
+        // 7/8 (bar = 7 × 6 = 42 wakes): a whole number of beats needs 48
+        assert_eq!(quantize_period_wakes(1.0, TimeSignature::SevenEight), 48);
+        // 6/8 (bar = 6 × 6 = 36 wakes)
+        assert_eq!(quantize_period_wakes(1.0, TimeSignature::SixEight), 36);
     }
 
     #[test]
     fn quantized_ratio_snaps_to_the_period_fraction() {
-        // Approximate UI decimals are snapped to the exact fraction dividing
-        // the effective period (6 beats): 0.66 → 4/6 = 2/3, 1.33 → 8/6 = 4/3.
-        assert!((quantized_ratio(0.66, 4) - 2.0 / 3.0).abs() < 1e-12);
-        assert!((quantized_ratio(1.33, 4) - 4.0 / 3.0).abs() < 1e-12);
-        // Exact ratios are returned unchanged (their period already divides).
-        for ratio in [0.5, 0.75, 1.0, 1.25, 1.5] {
+        // Period 72 wakes (6 beats): the approximate UI decimals are snapped
+        // to the exact fraction dividing it: 0.66 → 4/6 = 2/3, 1.33 → 8/6.
+        assert!((quantized_ratio(0.66, 72) - 2.0 / 3.0).abs() < 1e-12);
+        assert!((quantized_ratio(1.33, 72) - 4.0 / 3.0).abs() < 1e-12);
+        // Exact ratios dividing the period are returned unchanged.
+        for (ratio, period) in [
+            (0.5, 48u64),
+            (0.75, 48),
+            (1.0, 48),
+            (1.25, 48),
+            (1.5, 48),
+            (2.0 / 3.0, 72),
+            (4.0 / 3.0, 72),
+        ] {
             assert!(
-                (quantized_ratio(ratio, 4) - ratio).abs() < 1e-12,
+                (quantized_ratio(ratio, period) - ratio).abs() < 1e-12,
                 "ratio {ratio}"
             );
         }
         // A hand-edited ratio with no small cycle still snaps to n / period.
-        // 0.7 with N = 4 → period 4, n = round(2.8) = 3 → 3/4.
-        assert!((quantized_ratio(0.7, 4) - 0.75).abs() < 1e-12);
+        // 0.7 with a 48-wake period → n = round(2.8) = 3 → 3/4.
+        assert!((quantized_ratio(0.7, 48) - 0.75).abs() < 1e-12);
+    }
+
+    /// Runs the quantize-aware accumulator over `wakes` master wakes from a
+    /// step fired at `start`, returning the wake of every step. Mirrors the
+    /// anchor in `tick_synth`: on a period boundary the step is forced and the
+    /// phase reset, otherwise the step rate is accumulated.
+    fn simulate_quantized(ratio: f64, signature: TimeSignature, start: u64, wakes: u64) -> Vec<u64> {
+        let period = quantize_period_wakes(ratio, signature);
+        let step_ratio = quantized_ratio(ratio, period);
+        let mut acc = 0.0f64;
+        let mut steps = vec![start];
+        for wake in start + 1..wakes {
+            let on_boundary = wake.is_multiple_of(period);
+            if on_boundary {
+                acc = 1.0;
+            } else {
+                acc += step_ratio / WAKES_PER_BEAT as f64;
+            }
+            if acc < 1.0 - ACC_EPSILON {
+                continue;
+            }
+            acc = if on_boundary { 0.0 } else { acc - 1.0 };
+            steps.push(wake);
+        }
+        steps
     }
 
     #[test]
-    fn quantize_distributes_the_offset_over_the_period_notes() {
-        // Simulates the accumulator loop with the quantize on. The rate is
-        // snapped to n / period so the period's n steps are evenly spaced and
-        // the last one lands on the boundary — no step is ever held, even for
-        // the approximate UI decimals. Checked for 2/3 (0.66) and 4/3 (1.33).
-        for (stored, expected_ratio, expected_gap) in
-            [(0.66, 2.0 / 3.0, 18u64), (1.33, 4.0 / 3.0, 9u64)]
-        {
-            let period = effective_quantize_period(stored, 4);
-            let ratio = quantized_ratio(stored, 4);
-            assert!((ratio - expected_ratio).abs() < 1e-12);
-
-            let boundary = period * WAKES_PER_BEAT;
-            let mut acc = 0.0f64;
-            let mut last_step = 0u64;
-            let mut gaps = Vec::new();
-            let mut step_wakes = Vec::new();
-
-            // Playback starts on a boundary: the first step fires immediately
-            // at wake 0 (accumulator reset), so the loop starts one wake later.
-            for wake in 1..=boundary * 2 {
-                acc += ratio / WAKES_PER_BEAT as f64;
-                if acc < 1.0 - ACC_EPSILON {
-                    continue;
-                }
-                if wake.is_multiple_of(boundary) {
-                    acc = 0.0;
-                } else {
-                    acc -= 1.0;
-                }
-                gaps.push(wake - last_step);
-                last_step = wake;
-                step_wakes.push(wake);
+    fn quantize_anchors_a_step_on_every_period_boundary() {
+        // Started off-grid (beat 1), the first boundary must pull the grid
+        // onto it, then a step lands on every later boundary — for every UI
+        // ratio, including 5/4 whose step spacing is not a whole wake.
+        for &ratio in &crate::state::TEMPO_RATIOS {
+            let period = quantize_period_wakes(ratio, TimeSignature::FourFour);
+            let steps =
+                simulate_quantized(ratio, TimeSignature::FourFour, WAKES_PER_BEAT, 8 * period + 1);
+            let mut boundary = period;
+            while boundary <= 8 * period {
+                assert!(
+                    steps.contains(&boundary),
+                    "ratio {ratio}: no step on boundary {boundary}"
+                );
+                boundary += period;
             }
-
-            assert!(gaps.len() >= 4, "ratio {stored}: only {} steps", gaps.len());
+        }
+        // Ratios whose step spacing is a whole number of wakes keep uniform
+        // gaps after the first correction (5/4 = 9.6 wakes alternates 9/10).
+        for &ratio in &[0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5] {
+            let period = quantize_period_wakes(ratio, TimeSignature::FourFour);
+            let steps =
+                simulate_quantized(ratio, TimeSignature::FourFour, WAKES_PER_BEAT, 8 * period + 1);
+            let after: Vec<u64> = steps.iter().copied().filter(|&s| s >= period).collect();
+            let gaps: Vec<u64> = after.windows(2).map(|w| w[1] - w[0]).collect();
             assert!(
-                gaps.iter().all(|&g| g == expected_gap),
-                "ratio {stored}: uniform gaps of {expected_gap} expected, got {gaps:?}"
-            );
-            // Each period's last step lands exactly on its boundary.
-            assert!(
-                step_wakes.contains(&boundary),
-                "ratio {stored}: no step on the first boundary"
-            );
-            assert!(
-                step_wakes.contains(&(2 * boundary)),
-                "ratio {stored}: no step on the second boundary"
+                gaps.windows(2).all(|w| w[0] == w[1]),
+                "ratio {ratio}: gaps not uniform, got {gaps:?}"
             );
         }
     }

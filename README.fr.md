@@ -30,7 +30,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - **Transport** — lecture/arrêt, rembobinage, pas en avant ; boucle, aller-retour ou lecture unique ; ratio de tempo par synthé (1/2 … 3/2 du métronome).
 - **Quantification du lancement** — un réglage global **Off / Temps / Mesure** (à côté du kill switch) : un synthé démarré attend le prochain temps ou la prochaine mesure du métronome avant sa première note, son bouton lecture clignotant au rythme du temps tant qu'il est *armé* ; **Off** démarre immédiatement. Sauvegardé avec la session. Un second clic sur un synthé armé l'annule ; stop, le kill switch et la fin d'une lecture unique agissent toujours immédiatement.
 - **Longueurs de note** — double croche, croche, noire, blanche, ronde : la luminosité du pixel choisit sa durée ; inversion, ternaire (triolets), articulation soutenue/pizzicato et legato disponibles.
-- **Timing** — quantize sur le tempo maître (période de recalage 1–8 temps) et chance (probabilité de jeu par pas).
+- **Timing** — quantize sur la mesure maître (un pas est forcé à chaque début de période, dérivée de la signature rythmique) et chance (probabilité de jeu par pas).
 - **Accent** — niveaux de vélocité par temps (off / faible / normal / fort), multipliés par des valeurs globales du fichier de config.
 - **Plage de notes** — filtres basses (21–47), médiums (48–71), aigus (72–108) cumulables (bornes configurables), un par voix en polyphonique ; la note est recalée dans la plage autorisée.
 - **Gamme** — accroche les notes à l'une des 14 gammes, avec une tonique choisissable (Chromatic = aucune quantification).

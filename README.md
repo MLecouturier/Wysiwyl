@@ -30,7 +30,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Transport** — play/stop, rewind, step forward; loop, back-and-forth or one-shot; per-synth tempo ratio (1/2 … 3/2 of the metronome).
 - **Launch quantization** — a global **Off / Beat / Bar** setting (next to the kill switch): a started synth waits for the next beat or bar of the metronome before its first note, its play button blinking on the beat while it is *armed*; **Off** starts immediately. Saved with the session. A second click on an armed synth cancels it; stop, the kill switch and the end of a one-shot always fire at once.
 - **Note lengths** — sixteenth, eighth, quarter, half, whole: the pixel's brightness picks its length; reverse, ternary (triplets), sustained/pizzicato articulation and legato are available.
-- **Timing** — quantize to the master tempo (resync period 1–8 beats) and chance (per-step play probability).
+- **Timing** — quantize to the master bar (a step is forced on each period start, derived from the time signature) and chance (per-step play probability).
 - **Accent** — per-beat velocity levels (off / weak / normal / strong), multiplied by global values from the config file.
 - **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range.
 - **Scale** — snap the notes to one of 14 scales, with a selectable tonic (Chromatic = no quantization).

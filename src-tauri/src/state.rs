@@ -562,8 +562,7 @@ pub struct SynthConfig {
     pub voice_note_ranges: [[bool; 3]; 3], // same, per R/G/B voice, polyphonic mode
     pub scale: Scale,     // scale the derived notes are snapped to (Chromatic = none)
     pub scale_root: u8,   // scale tonic as a pitch class 0-11 (0 = C)
-    pub quantize: bool, // realign the step grid on the master beats (offset spread over the period)
-    pub quantize_beats: u8, // resync period in master beats (1-8) when quantize is on
+    pub quantize: bool, // realign the step grid on the bar (a step forced on every period boundary)
     /// Chance: each step has `chance_probability` % of being played and is
     /// otherwise silenced (a rest, rhythm unchanged). Re-rolled on every
     /// step, so a looping sequence differs from one pass to the next.
@@ -634,7 +633,6 @@ impl Default for SynthConfig {
             scale: Scale::Chromatic,
             scale_root: 0,
             quantize: false,
-            quantize_beats: 4,
             chance: false,
             chance_probability: 100,
             silence_pattern: default_silence_pattern(),
@@ -668,7 +666,6 @@ impl SynthConfig {
         config.hue_shift = self.hue_shift.min(360);
         config.note_lengths = normalize_note_lengths(&self.note_lengths);
         config.scale_root = self.scale_root.min(11);
-        config.quantize_beats = self.quantize_beats.clamp(1, 8);
         config.chance_probability = self.chance_probability.clamp(1, 100);
         config
     }

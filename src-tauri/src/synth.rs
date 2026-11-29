@@ -482,11 +482,10 @@ pub fn set_synth_tempo(id: u32, tempo: f64, state: State<SynthState>) -> Result<
 }
 
 /// Enables the master-tempo quantize: the synth's step grid is realigned on
-/// the master grid. The resync period (`quantize_beats`) is rounded up to a
-/// multiple of the ratio's cycle and the step rate is snapped to the exact
-/// fraction dividing that period, so the period's timing offset is spread
-/// evenly over its notes instead of being applied as a single held step (see
-/// `metronome`).
+/// the master grid. The resync period is derived from the time signature (the
+/// bar rounded up to a multiple of the ratio's cycle) and the step rate is
+/// snapped to the exact fraction dividing that period, so the period's steps
+/// are evenly spaced and a step lands on every boundary (see `metronome`).
 #[tauri::command]
 pub fn set_synth_quantize(
     id: u32,
@@ -497,23 +496,6 @@ pub fn set_synth_quantize(
     match synths.get_mut(&id) {
         Some(synth) => {
             synth.config.quantize = enabled;
-            Ok(())
-        }
-        None => Err(synth_not_found(id)),
-    }
-}
-
-/// Sets the resync period of the master-tempo quantize, in beats (1-8).
-#[tauri::command]
-pub fn set_synth_quantize_beats(
-    id: u32,
-    beats: u8,
-    state: State<SynthState>,
-) -> Result<(), AppError> {
-    let mut synths = state.synths.lock_safe();
-    match synths.get_mut(&id) {
-        Some(synth) => {
-            synth.config.quantize_beats = beats.clamp(1, 8);
             Ok(())
         }
         None => Err(synth_not_found(id)),

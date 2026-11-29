@@ -236,17 +236,11 @@ export function applySynthConfig(el, cfg) {
     // Legato tie: false by default; only acts with the sustain on
     el.querySelector('.synth-note-legato').classList.toggle('active', !!cfg.note_legato);
     syncLegatoAvailability(el);
-    // Master-tempo quantize: toggle + resync period (1-8 beats, default 4
-    // for sessions saved before the option existed)
+    // Master-tempo quantize: toggle only (the resync period is derived from
+    // the time signature on the backend)
     const quantizeBtn = el.querySelector('.synth-quantize');
-    const quantizeTempoInput = el.querySelector('.synth-quantize-tempo');
     quantizeBtn.classList.toggle('active', !!cfg.quantize);
     quantizeBtn.setAttribute('aria-pressed', String(!!cfg.quantize));
-    quantizeTempoInput.classList.toggle('inactive', !cfg.quantize);
-    const quantizeBeats = Number.isFinite(cfg.quantize_beats)
-        ? Math.min(8, Math.max(1, Math.round(cfg.quantize_beats)))
-        : 4;
-    quantizeTempoInput.value = String(quantizeBeats);
     // Chance: toggle + play probability (1-100 %, default 100 for sessions
     // saved before the option existed)
     const chanceBtn = el.querySelector('.synth-chance');
@@ -864,26 +858,17 @@ export function createSynthElement(id, cfg = null) {
             .catch(err => console.error('Error in set_synth_note_legato:', err));
     });
 
-    // ---- Master-tempo quantize: realign the step grid on the beat ----
-    // The toggle enables the resync; the number input sets its period in
-    // beats (1-8). Both are safe to change while playing: the metronome
-    // thread reads them live.
+    // ---- Master-tempo quantize: realign the step grid on the bar ----
+    // The toggle enables the periodic resync; the period is derived from the
+    // time signature on the backend. Safe to change while playing: the
+    // metronome thread reads it live.
     const quantizeBtn = el.querySelector('.synth-quantize');
-    const quantizeTempoInput = el.querySelector('.synth-quantize-tempo');
     quantizeBtn.addEventListener('click', () => {
         const enabled = !quantizeBtn.classList.contains('active');
         quantizeBtn.classList.toggle('active', enabled);
         quantizeBtn.setAttribute('aria-pressed', String(enabled));
-        quantizeTempoInput.classList.toggle('inactive', !enabled);
         invoke('set_synth_quantize', { id, enabled })
             .catch(err => console.error('Error in set_synth_quantize:', err));
-    });
-    quantizeTempoInput.addEventListener('change', () => {
-        const raw = Math.round(Number(quantizeTempoInput.value));
-        const beats = Number.isFinite(raw) ? Math.min(8, Math.max(1, raw)) : 4;
-        quantizeTempoInput.value = String(beats);
-        invoke('set_synth_quantize_beats', { id, beats })
-            .catch(err => console.error('Error in set_synth_quantize_beats:', err));
     });
 
     // ---- Chance: random play probability per step ----
