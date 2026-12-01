@@ -92,13 +92,19 @@ pub struct SynthStopped {
 
 /// Payload of `metronome-tick`: the beat the metronome has just reached,
 /// reported on every beat of the current time signature (the beat unit is
-/// the signature's denominator note). `beat` is the absolute beat counter
-/// since the metronome started (or engaged an external clock — see
-/// `run_metronome`), `beat_in_bar` the 0-based slot in the measure and
-/// `downbeat` whether it is beat 1. Drives the LED, the circular beat
-/// indicator and the blinking of the armed synths.
+/// the signature's denominator note). `seq` is the monotonically increasing
+/// sequence number of the beat event: the frontend uses it to ignore stale
+/// events (it survives a time-signature change and the DAW transport
+/// re-anchor, unlike `beat` or `wake`). `beat` is the beat index at the
+/// current beat unit since the metronome started (or engaged an external
+/// clock — see `run_metronome`); unlike `seq` it moves backwards when the
+/// denominator shrinks, so it must not be used for ordering. `beat_in_bar`
+/// is the 0-based slot in the measure and `downbeat` whether it is beat 1.
+/// Drives the LED, the circular beat indicator and the blinking of the armed
+/// synths.
 #[derive(Serialize, Clone)]
 pub struct MetronomeBeat {
+    pub seq: u64,
     pub beat: u64,
     pub beat_in_bar: u64,
     pub beats_per_bar: u64,
@@ -113,6 +119,9 @@ pub struct MetronomeBeat {
 /// display.
 #[derive(Serialize, Clone)]
 pub struct MetronomeUpcoming {
+    /// Sequence number of the announced beat (the one its tick will carry):
+    /// the monotonic ordering key shared with `MetronomeBeat::seq`.
+    pub seq: u64,
     pub beat: u64,
     pub beat_in_bar: u64,
     pub beats_per_bar: u64,
@@ -2291,6 +2300,10 @@ fn run_metronome(
     // mode the thread broadcasts its own pulses (24 per quarter note) on
     // the same absolute timeline; otherwise it paces itself on its BPM.
     let mut wake: u64 = 0;
+    // Sequence number of the next `metronome-tick`: a monotonic ordering key
+    // for the frontend, unaffected by time-signature changes and by the DAW
+    // transport's wake re-anchor (a Start/Continue rewinds `wake`).
+    let mut beat_seq: u64 = 0;
     let mut clock_mode = false;
     let mut last_pulses: u64 = 0;
     let mut last_synced_bpm: u32 = 0;
@@ -2369,9 +2382,14 @@ fn run_metronome(
             let beats_per_bar = tick.time_signature.numerator() as u64;
             let beat = wake / unit;
             let beat_in_bar = beat % beats_per_bar;
+            // Monotonic ordering key: this tick takes the current value, the
+            // upcoming beat (the next tick) is announced with the next one.
+            let seq = beat_seq;
+            beat_seq = beat_seq.wrapping_add(1);
             let _ = app.emit(
                 "metronome-tick",
                 MetronomeBeat {
+                    seq,
                     beat,
                     beat_in_bar,
                     beats_per_bar,
@@ -2389,6 +2407,7 @@ fn run_metronome(
                 let _ = app.emit(
                     "metronome-upcoming",
                     MetronomeUpcoming {
+                        seq: beat_seq,
                         beat: next_beat,
                         beat_in_bar: next_beat % beats_per_bar,
                         beats_per_bar,

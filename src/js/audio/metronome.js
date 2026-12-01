@@ -22,6 +22,17 @@ export function currentBpm() {
     return Number(document.querySelector('#bpm-input')?.value) || 120;
 }
 
+// Whether a beat event is newer than the last one shown. The ordering key is
+// the event's sequence number, not the beat index: the index is derived from
+// the wake at the signature's current beat unit, so it moves backwards when
+// the denominator shrinks (switching 8 → 4 doubles the unit and halves the
+// index) and would freeze the display until it caught up. The sequence keeps
+// growing across signature changes and DAW transport re-anchors. A missing
+// sequence is applied (defensive: the tick stays authoritative).
+export function isNewerBeat(lastSeq, seq) {
+    return !Number.isFinite(seq) || seq > lastSeq;
+}
+
 export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
     const { invoke } = window.__TAURI__.core;
     const { listen } = window.__TAURI__.event;
@@ -33,9 +44,12 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
 
     let running = false;
     let synced = false;
-    // Last beat applied to the display: the lead may show a beat ahead of the
-    // authoritative tick, which then becomes a no-op (see applyBeat).
-    let lastShownBeat = -1;
+    // Last sequence applied to the display: the lead may show a beat ahead of
+    // the authoritative tick, which then becomes a no-op (see applyBeat). The
+    // sequence is monotonic, so a signature change or a DAW transport
+    // re-anchor (which move the beat index/wake backwards) never freezes the
+    // ring.
+    let lastShownSeq = -1;
 
     const getBpm = () => clampBpm(bpmInput.value);
 
@@ -271,10 +285,11 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
 
     // Applies a beat to the whole display (ring, LED, armed-synth pulse).
     // Idempotent per beat: the lead may have shown it already (scheduled
-    // ahead), in which case the authoritative tick is a no-op.
-    function applyBeat(beat, beatInBar, beats) {
-        if (Number.isFinite(beat) && beat <= lastShownBeat) return;
-        if (Number.isFinite(beat)) lastShownBeat = beat;
+    // ahead), in which case the authoritative tick is a no-op. Ordered by
+    // the event sequence (see isNewerBeat), which survives a signature change.
+    function applyBeat(seq, beatInBar, beats) {
+        if (!isNewerBeat(lastShownSeq, seq)) return;
+        if (Number.isFinite(seq)) lastShownSeq = seq;
         if (Number.isFinite(beats)) setBeatsPerBar(beats);
         if (Number.isFinite(beatInBar)) highlightBeat(beatInBar);
         metronomeLed.classList.add('active');
@@ -282,11 +297,11 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
         pulseArmedSynths();
     }
 
-    // Forgets the displayed beat and drops any pending lead draw: the beat
-    // counter restarts at 0 on every (re)start, and a draw scheduled before a
-    // stop must not fire afterwards.
+    // Forgets the displayed beat and drops any pending lead draw: the event
+    // sequence restarts at 0 on every (re)start, and a draw scheduled before
+    // a stop must not fire afterwards.
     function resetBeatDisplay() {
-        lastShownBeat = -1;
+        lastShownSeq = -1;
         lead.cancelAll();
     }
 
@@ -300,8 +315,8 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
     // of the time signature, carrying the position in the measure. The tick is
     // authoritative and corrects the lead if its announcement was lost.
     listen('metronome-tick', (event) => {
-        const { beat, beat_in_bar: beatInBar, beats_per_bar: beats } = event.payload ?? {};
-        applyBeat(beat, beatInBar, beats);
+        const { seq, beat_in_bar: beatInBar, beats_per_bar: beats } = event.payload ?? {};
+        applyBeat(seq, beatInBar, beats);
     });
 
     // DAW sync: while an external MIDI clock (24 ppqn) streams in, the

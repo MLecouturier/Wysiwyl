@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { clampBpm } from '../src/js/audio/metronome.js';
+import { clampBpm, isNewerBeat } from '../src/js/audio/metronome.js';
 import { parseTempoRatio, tempoRatioOption, TEMPO_RATIOS } from '../src/js/core/utils.js';
 
 test('clampBpm bounds the tempo to 20–300', () => {
@@ -28,6 +28,21 @@ test('clampBpm falls back on non-numeric input', () => {
     assert.equal(clampBpm('abc'), 120);
     assert.equal(clampBpm(undefined, 90), 90);
     assert.equal(clampBpm('140'), 140);
+});
+
+test('beat ordering follows the event sequence, not the beat index (signature change)', () => {
+    // At a signature change the beat index can fall: e.g. the last shown tick
+    // had index 100 at 8/8 (unit = 6 wakes) and the next one index 51 at 4/4
+    // (unit = 12 wakes), at the same elapsed wake. Ordering on the index
+    // would ignore every tick and freeze the ring; the event sequence always
+    // grows (1199 then 1200), so the tick is applied.
+    assert.equal(isNewerBeat(1199, 1200), true);
+    // The lead may have drawn a beat already: the matching tick is a no-op,
+    // and a stale event never rewinds the display.
+    assert.equal(isNewerBeat(1200, 1200), false);
+    assert.equal(isNewerBeat(1200, 1199), false);
+    // A missing sequence is applied: the authoritative tick is never dropped.
+    assert.equal(isNewerBeat(1200, undefined), true);
 });
 
 test('tempo ratio options parse to their exact fraction', () => {

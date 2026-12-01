@@ -10,15 +10,17 @@
 import { createClockSync } from '../core/clock-sync.js';
 import { boundedLead } from '../synth/cursor-lead.js';
 
-// `draw(beat, beatInBar, beats)` paints a beat; it must be idempotent (no-op
-// when the display already shows that beat).
+// `draw(seq, beatInBar, beats)` paints a beat; it must be idempotent (no-op
+// when the display already shows that beat). `seq` is the event sequence, a
+// monotonic ordering key that survives a time-signature change (the beat
+// index does not).
 export function createMetronomeLead({ draw }) {
     const { listen } = window.__TAURI__.event;
     const clock = createClockSync();
 
     let leadMs = 0; // 0 = disabled (current behavior: the tick draws)
     let raf = 0;
-    let pending = null; // { beat, beatInBar, beats, drawAt } or null
+    let pending = null; // { seq, beatInBar, beats, drawAt } or null
 
     // Lightweight scheduler: a single rAF loop paints the pending beat once
     // its instant has passed. rAF alone (no bare setTimeout) keeps the draw on
@@ -28,7 +30,7 @@ export function createMetronomeLead({ draw }) {
         if (pending && now >= pending.drawAt) {
             const p = pending;
             pending = null;
-            draw(p.beat, p.beatInBar, p.beats);
+            draw(p.seq, p.beatInBar, p.beats);
         }
         if (pending) schedule();
     }
@@ -38,7 +40,7 @@ export function createMetronomeLead({ draw }) {
     }
 
     function onUpcoming(payload) {
-        const { beat, beat_in_bar: beatInBar, beats_per_bar: beats, due_at_ms, step_ms } = payload;
+        const { seq, beat_in_bar: beatInBar, beats_per_bar: beats, due_at_ms, step_ms } = payload;
 
         if (leadMs <= 0) return; // disabled: the tick draws as before
 
@@ -52,12 +54,12 @@ export function createMetronomeLead({ draw }) {
         // Arrived too late (or no positive lead left): fall back to the tick
         if (drawAt <= performance.now()) return;
 
-        pending = { beat, beatInBar, beats, drawAt };
+        pending = { seq, beatInBar, beats, drawAt };
         schedule();
     }
 
     // Drops any pending draw: called on stop, and on (re)start where the
-    // beat counter begins again at 0.
+    // event sequence begins again at 0.
     function cancelAll() {
         pending = null;
         if (raf) {
