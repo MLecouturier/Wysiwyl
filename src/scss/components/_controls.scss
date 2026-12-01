@@ -266,7 +266,7 @@
     display: flex;
     flex: 0 0 auto;
     min-width: 0;
-    height: 4.25rem;
+    height: 4rem;
     overflow: hidden;
     // Overridden per LFO by lfo.js; the fallback keeps the base look valid
     --lfo-color: #{$color-text-muted};

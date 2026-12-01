@@ -102,22 +102,68 @@ export function createSessionState({
         refreshTitle();
     }
 
+    // Names a document that has no session file yet (a new document started
+    // from an image): the title bar shows it until the first save gives the
+    // session a path of its own.
+    function setDocumentName(name) {
+        currentName = name || null;
+        refreshTitle();
+    }
+
     // ---- Unsaved-changes modal ----
     // Focus, Tab trapping, Escape and the exclusive modal shortcut scope are
     // handled by core/modal.js. Initial focus lands on Cancel: the safe,
     // non-committing choice.
+    //
+    // Two entry points share the modal: the window-close confirmation (no
+    // pending decision — Save/Discard proceed with the close) and
+    // confirmDiscard(), awaited before an Open that would replace the
+    // current document.
+    let pendingResolve = null;
+
     function showModal() {
+        // A close request takes precedence over a pending Open: abort the
+        // Open (its promise resolves false) instead of letting the modal's
+        // buttons act on it.
+        if (pendingResolve) {
+            const resolve = pendingResolve;
+            pendingResolve = null;
+            resolve(false);
+        }
         unsavedModalMessage.textContent = currentName
             ? t('session.unsavedMessage', { name: currentName })
             : t('session.unsavedMessageUntitled');
         openModal(unsavedModal, {
             initialFocus: unsavedCancelBtn,
-            onRequestClose: hideModal,
+            onRequestClose: () => settle(false),
         });
     }
 
     function hideModal() {
         closeModal(unsavedModal);
+    }
+
+    // Settles the pending decision, or the close flow when there is none.
+    function settle(proceed) {
+        const resolve = pendingResolve;
+        pendingResolve = null;
+        hideModal();
+        if (resolve) resolve(proceed);
+        else if (proceed) proceedWithClose();
+    }
+
+    // Asks whether to save the current session before it is replaced by an
+    // Open. Resolves true when the caller may proceed (saved or discarded),
+    // false when the user cancels or the Save As dialog is canceled.
+    function confirmDiscard(message) {
+        unsavedModalMessage.textContent = message;
+        return new Promise((resolve) => {
+            pendingResolve = resolve;
+            openModal(unsavedModal, {
+                initialFocus: unsavedCancelBtn,
+                onRequestClose: () => settle(false),
+            });
+        });
     }
 
     const isModalOpen = () => !unsavedModal.classList.contains('hidden');
@@ -166,12 +212,12 @@ export function createSessionState({
 
     // ---- Unsaved-changes modal ----
     unsavedSaveBtn.addEventListener('click', async () => {
-        // A canceled Save As (first save) keeps the session open
-        if (await saveSession()) await proceedWithClose();
-        else hideModal();
+        // A canceled Save As (first save) cancels the pending action
+        if (await saveSession()) settle(true);
+        else settle(false);
     });
-    unsavedDiscardBtn.addEventListener('click', () => proceedWithClose());
-    unsavedCancelBtn.addEventListener('click', hideModal);
+    unsavedDiscardBtn.addEventListener('click', () => settle(true));
+    unsavedCancelBtn.addEventListener('click', () => settle(false));
 
     // ---- Close confirmation ----
     // Closing the main window closes the projection too: without this the
@@ -194,6 +240,7 @@ export function createSessionState({
         markDirty,
         setDirty,
         setPath,
+        setDocumentName,
         setUpdateAvailable,
         refreshTitle,
         getPath: () => currentPath,
@@ -203,6 +250,7 @@ export function createSessionState({
         isModalOpen,
         showModal,
         hideModal,
+        confirmDiscard,
     };
 }
 
@@ -214,4 +262,12 @@ export function createSessionState({
 export function sessionNameFromPath(path) {
     const base = path.split(/[\\/]/).pop() || '';
     return base.replace(/\.(wysiwyl|soundmap)$/i, '') || base;
+}
+
+// Display name of a new document started from an image: the file's base
+// name without its extension. The title bar shows it until the session is
+// saved and gets a file name of its own.
+export function imageNameFromFileName(fileName) {
+    const base = (fileName || '').split(/[\\/]/).pop() || '';
+    return base.replace(/\.[^.]+$/, '') || base;
 }

@@ -57,6 +57,14 @@ button.primary {
     &:hover { background-color: $color-accent-hover; }
 }
 
+// A committing action that carries an icon and a text label (the Open
+// button): the shared text box is not a flex container on its own.
+button.primary.btn-labeled {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+}
+
 button.secondary {
     @extend %btn-text;
     @extend %btn-ghost;

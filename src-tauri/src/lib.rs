@@ -6,6 +6,7 @@ pub mod image_processing;
 pub mod locks;
 pub mod metronome;
 pub mod midi;
+pub mod open;
 pub mod session;
 pub mod state;
 pub mod synth;
@@ -28,6 +29,7 @@ pub fn run() {
         .manage(SynthState::default())
         .manage(MidiState::default())
         .manage(updater::PendingUpdate::default())
+        .manage(open::PendingOpen::default())
         .manage(ConfigState {
             config: std::sync::Mutex::new(config::AppConfig::default()),
             known_mtime: std::sync::atomic::AtomicU64::new(0),
@@ -73,7 +75,6 @@ pub fn run() {
             config::set_time_signature,
             config::set_default_synth_from,
             // --- Image (image_processing.rs) ---
-            image_processing::load_image,
             image_processing::rotate_image,
             image_processing::crop_image,
             image_processing::preview_image_transform,
@@ -81,7 +82,9 @@ pub fn run() {
             image_processing::apply_image_adjustments,
             // --- Sessions (session.rs) ---
             session::save_session,
-            session::load_session,
+            // --- Open a file (open.rs) ---
+            open::pick_open_file,
+            open::open_picked_file,
             // --- MIDI ports / programs (midi.rs) ---
             midi::list_midi_ports,
             midi::get_known_programs,
@@ -102,6 +105,7 @@ pub fn run() {
             synth::start_synth,
             synth::stop_synth,
             synth::panic_all,
+            synth::clear_synths,
             synth::reset_synth_cursor,
             synth::synth_playback_state,
             synth::set_synth_channel,

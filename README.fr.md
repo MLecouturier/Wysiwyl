@@ -52,7 +52,9 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - Le transport reste toujours dans Wysiwyl ; l'horloge ne porte que le tempo (et, en mode maître, l'état de lecture).
 
 ### Sessions de travail
+- Un seul bouton **Parcourir**, sous le viewer, ouvre indifféremment une image ou une session : une image démarre un nouveau document sans titre (l'image, les réglages, les LFO et les synthés précédents sont abandonnés) ; une session `.wysiwyl` restaure toute la session.
 - Sauvegarde/chargement d'un fichier `.wysiwyl` autoportant : image originale (base64 PNG), réglages, LFO et associations, métronome, et chaque synthé avec sa configuration complète.
+- Le bouton d'enregistrement de la session est placé à côté de **Parcourir**. Si le document courant a des modifications non enregistrées, une confirmation propose de sauvegarder avant d'ouvrir un autre fichier ; l'ouverture est verrouillée pendant la lecture. Tant que la nouvelle session n'est pas enregistrée, la barre de titre affiche le nom de l'image d'origine.
 - Format version 3 (zones en RLE) ; les fichiers plus anciens sont refusés avec un message clair. L'état de lecture n'est pas restauré. Fermer avec des modifications non enregistrées propose de sauvegarder.
 
 ### Configuration globale
@@ -73,7 +75,7 @@ Un fichier JSON (ouvert via le bouton engrenage) regroupe les options globales, 
 - `undo_depth` — profondeur de l'historique d'annulation des zones/silences.
 
 ### Raccourcis clavier
-Un bouton du pied de page ouvre la liste complète. Principaux : Espace (tout jouer/arrêter), Shift+Espace (panic), 1–8 (déployer un synthé), Ctrl/Cmd+1–8 (lecture/arrêt), Alt+1–8 (mute), Ctrl/Cmd+S / O (sauver / ouvrir), Ctrl/Cmd+Z / Shift+Z (annuler / rétablir), Ctrl/Cmd+M (projection), Échap (annuler), Entrée (appliquer recadrage/transformation).
+Un bouton du pied de page ouvre la liste complète. Principaux : Espace (tout jouer/arrêter), Shift+Espace (panic), 1–8 (déployer un synthé), Ctrl/Cmd+1–8 (lecture/arrêt), Alt+1–8 (mute), Ctrl/Cmd+S / O (sauver / ouvrir un fichier), Ctrl/Cmd+Z / Shift+Z (annuler / rétablir), Ctrl/Cmd+M (projection), Échap (annuler), Entrée (appliquer recadrage/transformation).
 
 ### Mises à jour automatiques
 - Vérification silencieuse au démarrage et manuelle depuis le pied de page ; le bouton reçoit une pastille et le titre affiche la nouvelle version.

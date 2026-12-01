@@ -129,42 +129,33 @@ fn rgba_ipc_response(img: &DynamicImage) -> tauri::ipc::Response {
     tauri::ipc::Response::new(bytes)
 }
 
-#[tauri::command]
-pub async fn load_image(app: AppHandle) -> Result<LoadedImageInfo, AppError> {
-    blocking(move || {
-        use tauri_plugin_dialog::DialogExt;
+/// Replaces the backend's original image with `path` and returns the
+/// payload the frontend paints. Shared by the merged Open action (the file
+/// dialog lives in `open.rs`).
+pub(crate) fn load_image_from_path(
+    app: &AppHandle,
+    path: &std::path::Path,
+) -> Result<LoadedImageInfo, AppError> {
+    let img =
+        open_image_bounded(path).map_err(|e| err("image_load_error").with_param("details", e))?;
 
-        let file_path = app
-            .dialog()
-            .file()
-            .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "gif"])
-            .blocking_pick_file();
+    // Downscale oversized originals so the app stays responsive
+    let max_size = app.state::<ConfigState>().config.lock_safe().max_image_size;
+    let img = fit_image_size(img, max_size);
 
-        let path = file_path.ok_or_else(|| err("no_file_selected"))?;
-        let path_buf = path.as_path().ok_or_else(|| err("invalid_file_path"))?;
+    let (width, height) = img.dimensions();
+    let base64_png = encode_to_base64_png(&img)?;
 
-        let img = open_image_bounded(path_buf)
-            .map_err(|e| err("image_load_error").with_param("details", e))?;
+    // The grid is re-rendered by the frontend right after
+    // (apply_image_adjustments): until then no synth may read the
+    // full-resolution original as its grid
+    app.state::<ImageState>().replace_original(img);
 
-        // Downscale oversized originals so the app stays responsive
-        let max_size = app.state::<ConfigState>().config.lock_safe().max_image_size;
-        let img = fit_image_size(img, max_size);
-
-        let (width, height) = img.dimensions();
-        let base64_png = encode_to_base64_png(&img)?;
-
-        // The grid is re-rendered by the frontend right after
-        // (apply_image_adjustments): until then no synth may read the
-        // full-resolution original as its grid
-        app.state::<ImageState>().replace_original(img);
-
-        Ok(LoadedImageInfo {
-            base64_png,
-            orig_width: width,
-            orig_height: height,
-        })
+    Ok(LoadedImageInfo {
+        base64_png,
+        orig_width: width,
+        orig_height: height,
     })
-    .await
 }
 
 #[derive(Deserialize)]

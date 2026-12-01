@@ -7,8 +7,12 @@
     "previewAlt": "Image preview",
     "noImage": "No image loaded"
   },
+  "file": {
+    "browse": "Browse",
+    "open": "Open an image or a work session…",
+    "unsavedMessage": "The current document has not been saved. Do you want to save the session before opening “{name}”?"
+  },
   "controls": {
-    "load": "Load an image",
     "reset": "Reset",
     "rotate": "Rotate 90° clockwise",
     "crop": "Crop the image",
@@ -133,7 +137,7 @@
     "synthToggle": "Play / stop the Nth synth",
     "synthMute": "Mute / unmute the Nth synth",
     "sessionSave": "Save the session",
-    "sessionOpen": "Open a session",
+    "sessionOpen": "Open a file (image or session)",
     "undo": "Undo (zones and silences)",
     "redo": "Redo",
     "mirror": "Open / close the projection window",
@@ -159,7 +163,6 @@
   },
   "session": {
     "save": "Save the work session…",
-    "load": "Open a work session…",
     "unsavedTitle": "Unsaved changes",
     "unsavedMessage": "Do you want to save the changes to “{name}” before closing?",
     "unsavedMessageUntitled": "Do you want to save your session before closing?",
@@ -291,7 +294,7 @@
     "noteRangeOff": "{channel}: off"
   },
   "help": {
-    "controls.load": "Loads an image: each column of the grid is one step, each selected pixel one note (pitch from color, force from saturation).",
+    "file.open": "Opens an image file (png, jpg, jpeg, bmp, gif): the current image and synths are replaced and a new untitled document starts. Opens a .wysiwyl session: the whole session (image, settings, LFOs, synths) is restored.",
     "controls.reset": "Resets every image adjustment to its default value (the image is not reloaded from disk).",
     "controls.rotate": "Rotates the image in 90° steps; reading direction and zones follow the displayed orientation.",
     "controls.crop": "Enables crop mode: draw a rectangle on the image to keep only that part.",
@@ -413,6 +416,7 @@
     "invalid_channel_index": "Invalid channel index (expected 0, 1, or 2).",
     "no_file_selected": "No file selected.",
     "invalid_file_path": "Invalid file path.",
+    "unsupported_file_type": "Unsupported file type ({extension}).",
     "image_load_error": "Error loading image: {details}",
     "no_image_loaded": "No image loaded.",
     "no_processed_image": "No processed image available.",

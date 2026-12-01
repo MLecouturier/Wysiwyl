@@ -36,7 +36,6 @@ export function configureImageEditor(injected) {
     hooks = { ...hooks, ...injected };
 }
 
-const loadBtn = document.querySelector('#load-btn');
 const resetBtn = document.querySelector('#reset-btn');
 const rotateBtn = document.querySelector('#rotate-img-btn');
 const cropBtn = document.querySelector('#crop-img-btn');
@@ -306,12 +305,11 @@ export function scheduleRefresh(delay = 60) {
   debounceId = setTimeout(refresh, delay);
 }
 
-// ---------- Loading ----------
-loadBtn.addEventListener('click', async () => {
-  try {
-    const result = await invoke('load_image');
-    if (!result) return;
-
+// ---------- Opening an image (new document) ----------
+// The file picker and the dirty-session prompt live in main.js (one merged
+// "Open" action for images and sessions); the backend has already replaced
+// the original image with the picked one when this runs.
+export async function startDocumentFromImage(result) {
     exitCropMode();
     closeTransformPanel();
 
@@ -319,29 +317,19 @@ loadBtn.addEventListener('click', async () => {
     viewer.origHeight  = result.orig_height;
     viewer.originalPng = result.base64_png;
     viewer.hasImage    = true;
-    appEvents.emit('session-dirty');
 
-    gridSlider.value         = SLIDER_STEPS;
+    // A new document starts from the default processing settings: the
+    // previous session's image and synths are gone (see main.js).
+    resetImageAdjustments();
     showOriginalBtn.classList.remove('active');
 
     viewerEmpty.classList.add('hidden');
 
     syncLabels();
-    // A new image invalidates every zone: they are grid coordinates of
-    // the previous image and carry no meaning here (same policy as the
-    // reshape operations). resetAllSynthZones clears them on the UI and
-    // backend sides alike (silences too — they live within the
-    // selection), then the plain refresh re-renders the grid: the
-    // zone re-push inside it is a no-op (everything is already empty).
-    resetAllSynthZones();
     await refresh();
     resetHistory(); // a new image is a fresh undo baseline
     resetZoom();    // a new image starts fit to the viewer
-  } catch (err) {
-    console.error('Error while loading the image:', err);
-    dimensionsInfo.textContent = translateError(err);
-  }
-});
+}
 
 // ---------- Image shape tools (rotate / crop / transform) ----------
 // Every reshape operation resets the synth zones and silences: they are
@@ -938,7 +926,10 @@ ditherBtn.addEventListener('click', () => {
 });
 
 // ---------- Reset ----------
-resetBtn.addEventListener('click', () => {
+// Puts every image adjustment (and the LFOs) back to its default value.
+// Shared with the "new document" path (main.js/startDocumentFromImage) so
+// opening an image starts from the same defaults as the Reset button.
+export function resetImageAdjustments() {
   gridSlider.value  = SLIDER_STEPS;
   contrast.value    = 0;
   brightness.value  = 0;
@@ -950,6 +941,10 @@ resetBtn.addEventListener('click', () => {
   autoLevelsBtn.classList.remove('active');
   ditherBtn.classList.remove('active');
   resetLfos(); // LFOs off, every assignment dropped
+}
+
+resetBtn.addEventListener('click', () => {
+  resetImageAdjustments();
 
   appEvents.emit('session-dirty');
   syncLabels();

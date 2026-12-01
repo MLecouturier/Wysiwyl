@@ -23,7 +23,7 @@ import { createTimeSignature, createLaunchQuantize } from './audio/metronome.js'
 import { createMetronome, clampBpm } from './audio/metronome.js';
 import { createMirror } from './mirror/window.js';
 import { createMirrorEffectControls } from './mirror/controls.js';
-import { createSessionState } from './session/session.js';
+import { createSessionState, imageNameFromFileName } from './session/session.js';
 import { setSynthColors, setNoteRangeBounds, setEnabledScales, refreshScaleSelects } from './synth/model.js';
 import { synthElementById } from './synth/model.js';
 import { updateZonesLabel, updateAllSynthZonesLabels, updateNoteRangeInfo } from './synth/model.js';
@@ -61,6 +61,7 @@ import {
     cropState, cropDragTargetAt, updateCropDrag, drawCropOverlay,
     applyCropRatioToRect, clampCropRect, CROP_HANDLE_CURSORS,
     cropApplyBtn, transformApplyBtn, refreshDimensionsInfo, configureImageEditor,
+    startDocumentFromImage,
 } from './image/editor.js';
 import {
     canPan, isSpacePanModifier, isPanning, syncViewerSurfaces, configureZoom,
@@ -278,7 +279,7 @@ document.addEventListener('mouseover', (e) => {
 registerEscape(10, () => helpModeEnabled, () => setHelpMode(false));
 
 // ---------- Elements ----------
-const loadBtn         = document.querySelector('#load-btn');
+const openBtn         = document.querySelector('#open-btn');
 const resetBtn        = document.querySelector('#reset-btn');
 const rotateBtn       = document.querySelector('#rotate-img-btn');
 const cropBtn         = document.querySelector('#crop-img-btn');
@@ -306,8 +307,10 @@ const ditherBtn       = document.querySelector('#dither-btn');
 // values, which the playback step re-reads fresh. The grid width is
 // locked: resizing the grid while synths play would move their zones
 // and playheads mid-flight; at rest the zones simply stay where they
-// are — clipped to the new grid, erased when fully outside)
-const imageLockControls = [loadBtn, resetBtn, rotateBtn, cropBtn, transformBtn, gridSlider];
+// are — clipped to the new grid, erased when fully outside).
+// Opening is locked too: a file open replaces the whole document, so the
+// transport must be stopped first.
+const imageLockControls = [openBtn, resetBtn, rotateBtn, cropBtn, transformBtn, gridSlider];
 
 // True while at least one synthesizer is playing or armed (waiting for its
 // launch boundary): an armed synth keeps the metronome running so it can
@@ -648,9 +651,8 @@ new ResizeObserver(() => {
 
 // Current column count, derived from the grid slider and the original width
 
-// ---------- Session save / load ----------
+// ---------- Session save / open ----------
 const saveSessionBtn = document.querySelector('#save-session-btn');
-const loadSessionBtn = document.querySelector('#load-session-btn');
 
 // Session lifecycle state (path/name, dirty flag, title, unsaved modal,
 // close confirmation): see session-state.js.
@@ -723,39 +725,36 @@ async function saveCurrentSession() {
 
 saveSessionBtn.addEventListener('click', () => saveCurrentSession());
 
-async function openSession() {
-    let session;
-    try {
-        session = await invoke('load_session');
-    } catch (err) {
-        console.error('Error while loading the session:', err);
-        alert(translateError(err));
-        return;
-    }
-    if (!session) return; // dialog canceled
+// Removes every synth card and the frontend state that goes with it. The
+// backend side is handled by the caller: clear_synths for a new document,
+// or already replaced by the session restore.
+function teardownSynthUi() {
+    exitCropMode();
+    closeTransformPanel();
+    unregisterLfoTargetsByPrefix('synth:'); // drop the old cards' LFO targets
+    synthListBody.querySelectorAll('.synth-block').forEach(el => el.remove());
+    synthTabs.querySelectorAll('.synth-tab').forEach(el => el.remove());
+    clearSynthRegistry();
+    clearActiveSynth();
+    placeholder.classList.remove('hidden');
+    cancelZonePicking();
+    syncPlayAllButton();
+    updateImageControlsLockState();
+    redrawAllHighlights(); // erase the zones of the removed synths
+    appEvents.emit('synth-list-changed');
+}
 
+// Rebuilds the whole UI from a loaded session. The backend already holds
+// the session's image and synths (the session restore swapped them) and
+// the transport was stopped by openFile.
+async function applyLoadedSession(session) {
     // The whole UI rebuild below assigns values programmatically: the
     // dirty tracking must not see it as user edits
     sessionState.beginRestore();
 
     try {
-        // Stop everything and clear the current synths
-        // load_session already stopped every synth and released their
-        // notes on the backend side
-        await invoke('stop_metronome')
-            .catch(err => console.error('Error in stop_metronome:', err));
-        exitCropMode();
-        closeTransformPanel();
         metronome.markStopped();
-        unregisterLfoTargetsByPrefix('synth:'); // drop the old cards' LFO targets
-        synthListBody.querySelectorAll('.synth-block').forEach(el => el.remove());
-        synthTabs.querySelectorAll('.synth-tab').forEach(el => el.remove());
-        clearSynthRegistry();
-        clearActiveSynth();
-        placeholder.classList.remove('hidden');
-        cancelZonePicking();
-        syncPlayAllButton();
-        updateImageControlsLockState();
+        teardownSynthUi();
 
         // Restore the image and its processing settings (the backend already
         // holds the original: refresh re-derives the processed grid)
@@ -871,7 +870,63 @@ async function openSession() {
     resetHistory(); // a loaded session is a fresh undo baseline
 }
 
-loadSessionBtn.addEventListener('click', () => openSession());
+// Opening an image starts a new document: every synth and every image
+// adjustment is dropped (the backend original was already replaced by
+// open_picked_file). The document has no file yet and counts as unsaved,
+// so closing or opening another file offers to save it. Until the first
+// save, the title bar shows the image's name instead of a session name.
+async function applyLoadedImageAsNewDocument(image, fileName) {
+    sessionState.beginRestore();
+    try {
+        await invoke('clear_synths');
+        teardownSynthUi();
+        await startDocumentFromImage(image);
+    } finally {
+        sessionState.endRestore();
+    }
+    sessionState.setPath(null);
+    sessionState.setDocumentName(imageNameFromFileName(fileName));
+    sessionState.markDirty();
+}
+
+// The merged Open action: one native picker for images and sessions, then
+// one apply step. Nothing is replaced until the file is validated; a
+// modified session is offered to be saved first. Blocked while playing,
+// like every image control: opening replaces the whole document.
+let opening = false;
+async function openFile() {
+    if (opening || anySynthPlaying()) return;
+    opening = true;
+    try {
+        const picked = await invoke('pick_open_file');
+        if (!picked) return; // dialog canceled
+
+        if (sessionState.isDirty()) {
+            const proceed = await sessionState.confirmDiscard(
+                t('file.unsavedMessage', { name: picked.name }));
+            if (!proceed) return; // the pending pick is overwritten next time
+        }
+
+        // Nothing has been touched yet: stop the transport, then apply.
+        cursorLead.cancelAll();
+        await invoke('panic_all')
+            .catch(err => console.error('Error in panic_all:', err));
+        await invoke('stop_metronome')
+            .catch(err => console.error('Error in stop_metronome:', err));
+        metronome.markStopped();
+
+        const opened = await invoke('open_picked_file');
+        if (opened.kind === 'image') await applyLoadedImageAsNewDocument(opened.image, picked.name);
+        else await applyLoadedSession(opened.session);
+    } catch (err) {
+        console.error('Error while opening a file:', err);
+        alert(translateError(err));
+    } finally {
+        opening = false;
+    }
+}
+
+openBtn.addEventListener('click', () => openFile());
 
 // ---------- Session shortcuts (Cmd/Ctrl+S, Cmd/Ctrl+O) ----------
 // Global-scope bindings: the modal scope blocks them while the unsaved
@@ -882,7 +937,7 @@ registerShortcut({
 });
 registerShortcut({
     id: 'session-open', key: 'o', scope: SCOPE.GLOBAL, primary: true, alt: false,
-    run: () => openSession(),
+    run: () => openFile(),
 });
 
 // ---------- Undo / redo (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z) ----------

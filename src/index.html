@@ -93,45 +93,46 @@
                 <div id="controls" class="controls">
                     <div class="flex flex-auto items-stretch gap-2 h-full">
                         <div class="controls-image flex flex-col gap-2 h-full flex-auto">
-                            <div class="flex flex-auto items-center justify-between gap-2">
-                                <button id="load-btn" class="primary" data-i18n-title="controls.load">
-                                    <span class="material-symbols-outlined" aria-hidden="true">image_search</span>
+                            <div class="flex flex-auto items-center gap-2">
+                                <button id="open-btn" class="primary btn-labeled" data-i18n-title="file.open">
+                                    <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>
+                                    <span data-i18n="file.browse"></span>
                                 </button>
-                                <div class="flex-fill">
-                                    <p id="dimensions-info" class="text-xs text-muted tabular-nums"></p>
+                                <button id="save-session-btn" class="secondary" data-i18n-title="session.save">
+                                    <span class="material-symbols-outlined" aria-hidden="true">save</span>
+                                </button>
+                                <div class="flex flex-auto items-center justify-between gap-2">                                    
+                                    <button id="rotate-img-btn" class="icon-btn" data-i18n-title="controls.rotate">
+                                        <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
+                                    </button>
+                                    <button id="crop-img-btn" class="icon-btn" data-i18n-title="controls.crop">
+                                        <span class="material-symbols-outlined" aria-hidden="true">crop</span>
+                                    </button>
+                                    <button id="transform-img-btn" class="icon-btn" data-i18n-title="controls.transform">
+                                        <span class="material-symbols-outlined" aria-hidden="true">straighten</span>
+                                    </button>
+                                    <div class="flex-none w-2"></div>
+                                    <button id="auto-levels-btn" class="icon-btn" data-i18n-title="controls.autoLevels">
+                                        <span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>
+                                    </button>
+                                    <div class="flex-none w-2"></div>
+                                    <button id="dither-btn" class="icon-btn" data-i18n-title="controls.dither">
+                                        <span class="material-symbols-outlined" aria-hidden="true">blur_on</span>
+                                    </button>
+                                    <div class="flex-none w-2"></div>
+                                    <label class="flex-auto columns-control" data-i18n-title="controls.columns">
+                                        <span class="control-head"><span data-i18n="controls.columns"></span> <span id="grid-width-value" class="control-value">-</span></span>
+                                        <input type="range" id="grid-width" min="0" max="1000" value="1000" />
+                                    </label>
+                                    <div class="flex-none w-2"></div>
+                                    <button id="reset-btn" class="icon-btn" data-i18n-title="controls.reset">
+                                        <span class="material-symbols-outlined" aria-hidden="true">reset_settings</span>
+                                    </button>
                                 </div>
                             </div>
 
-                            <div class="flex flex-auto items-center justify-between gap-2">
-                                <button id="auto-levels-btn" class="icon-btn" data-i18n-title="controls.autoLevels">
-                                    <span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>
-                                </button>
-                                <div class="flex-none w-2"></div>
-                                <button id="rotate-img-btn" class="icon-btn" data-i18n-title="controls.rotate">
-                                    <span class="material-symbols-outlined" aria-hidden="true">rotate_90_degrees_cw</span>
-                                </button>
-                                <button id="crop-img-btn" class="icon-btn" data-i18n-title="controls.crop">
-                                    <span class="material-symbols-outlined" aria-hidden="true">crop</span>
-                                </button>
-                                <button id="transform-img-btn" class="icon-btn" data-i18n-title="controls.transform">
-                                    <span class="material-symbols-outlined" aria-hidden="true">straighten</span>
-                                </button>
-                                <div class="flex-none w-2"></div>
-                                <button id="dither-btn" class="icon-btn" data-i18n-title="controls.dither">
-                                    <span class="material-symbols-outlined" aria-hidden="true">blur_on</span>
-                                </button>
-                                <div class="flex-none w-4"></div>
-                                <label class="flex-auto columns-control" data-i18n-title="controls.columns">
-                                    <span class="control-head"><span data-i18n="controls.columns"></span> <span id="grid-width-value" class="control-value">-</span></span>
-                                    <input type="range" id="grid-width" min="0" max="1000" value="1000" />
-                                </label>
-                                <div class="flex-none w-4"></div>
-                                <button id="reset-btn" class="icon-btn" data-i18n-title="controls.reset">
-                                    <span class="material-symbols-outlined" aria-hidden="true">reset_settings</span>
-                                </button>
-                            </div>
 
-                            <div class="flex flex-auto items-center justify-between gap-2 mb-3 relative h-full">
+                            <div class="flex flex-auto items-center justify-between gap-2 mt-3 relative h-full">
                                 <!-- Interactive modes: panels overlaying the sliders of this row -->
                                 <div id="crop-bar" class="mode-panel hidden">
                                     <div class="mode-bar flex-auto">
@@ -203,6 +204,9 @@
                                             <span class="lfo-ghost hidden"></span>
                                         </span>
                                     </label>
+                                    <div class="flex flex-auto items-center justify-center gap-2">
+                                        <p id="dimensions-info" class="text-xs text-muted tabular-nums"></p>
+                                    </div>                                    
                                 </div>
                                 <div class="controls-set flex flex-col gap-2 flex-1 h-full">
                                     <label data-i18n-title="controls.clarity">
@@ -338,13 +342,6 @@
                                 </button>
                                 <button id="check-update-btn" class="icon-btn" data-i18n-title="update.check">
                                     <span class="material-symbols-outlined" aria-hidden="true">system_update</span>
-                                </button>
-                                <div class="flex-fill"></div>
-                                <button id="save-session-btn" class="secondary" data-i18n-title="session.save">
-                                    <span class="material-symbols-outlined" aria-hidden="true">save</span>
-                                </button>
-                                <button id="load-session-btn" class="secondary" data-i18n-title="session.load">
-                                    <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>
                                 </button>
                             </div>
                         </div>

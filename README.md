@@ -52,7 +52,9 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - The transport always stays in Wysiwyl; the clock only carries the tempo (and, in master mode, the play state).
 
 ### Work Sessions
+- A single **Browse** button under the viewer opens either an image or a session: an image starts a new untitled document (the previous image, adjustments, LFOs and synths are dropped); a `.wysiwyl` session restores the whole session.
 - Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, and every synth with its full configuration.
+- The session save button sits next to **Browse**. If the current document has unsaved changes, a prompt offers to save before opening another file; opening is locked during playback. Until the new session is saved, the title bar shows the original image's name.
 - Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing with unsaved changes prompts to save.
 
 ### Global Configuration
@@ -73,7 +75,7 @@ A JSON file (opened with the gear button) holds app-wide options, applied at sta
 - `undo_depth` — depth of the zone/silence undo history.
 
 ### Keyboard Shortcuts
-A footer button opens the full list. Main ones: Space (play/stop all), Shift+Space (panic), 1–8 (reveal a synth), Ctrl/Cmd+1–8 (play/stop), Alt+1–8 (mute), Ctrl/Cmd+S / O (save / open), Ctrl/Cmd+Z / Shift+Z (undo / redo), Ctrl/Cmd+M (projection), Esc (cancel), Enter (apply crop/transform).
+A footer button opens the full list. Main ones: Space (play/stop all), Shift+Space (panic), 1–8 (reveal a synth), Ctrl/Cmd+1–8 (play/stop), Alt+1–8 (mute), Ctrl/Cmd+S / O (save / open a file), Ctrl/Cmd+Z / Shift+Z (undo / redo), Ctrl/Cmd+M (projection), Esc (cancel), Enter (apply crop/transform).
 
 ### Automatic Updates
 - Silent check at startup and a manual one from the footer; the button is badged and the title shows the new version.

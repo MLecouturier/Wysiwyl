@@ -369,6 +369,12 @@ button.primary:hover {
   background-color: #2d5fa8;
 }
 
+button.primary.btn-labeled {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 button.secondary:hover {
   background-color: #262626;
 }
@@ -610,7 +616,7 @@ button.toggle-btn.active:hover {
   display: flex;
   flex: 0 0 auto;
   min-width: 0;
-  height: 4.25rem;
+  height: 4rem;
   overflow: hidden;
   --lfo-color: #888;
 }
@@ -2179,6 +2185,10 @@ kbd {
   gap: 1rem;
 }
 
+.mt-3 {
+  margin-top: 0.75rem;
+}
+
 .pb-2 {
   padding-bottom: 0.5rem;
 }
@@ -2224,6 +2234,10 @@ kbd {
 
 .justify-between {
   justify-content: space-between;
+}
+
+.justify-center {
+  justify-content: center;
 }
 
 .h-full {

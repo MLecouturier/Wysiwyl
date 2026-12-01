@@ -269,7 +269,8 @@ pub struct SessionImage {
     pub data: String, // base64 PNG of the original image
 }
 
-/// Payload returned by `load_session`, for the frontend to rebuild its UI.
+/// Payload returned when a session is loaded (the Open command in
+/// `open.rs`), for the frontend to rebuild its UI.
 /// `path` is the file the session was loaded from, so the frontend can
 /// track the current session file (title bar, direct re-save with Cmd+S).
 #[derive(Serialize, Debug)]
@@ -507,36 +508,16 @@ fn save_session_blocking(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
-/// Loads a `.wysiwyl` (or legacy `.soundmap`) file picked through a native
-/// open dialog and reinstalls its whole state (image, synths) into the
-/// backend. Returns the session's content for the frontend to rebuild its
-/// UI; `None` means the dialog was canceled. The file is fully parsed,
+/// Reinstalls a `.wysiwyl` (or legacy `.soundmap`) file from `path` into
+/// the backend: image, synths and their programs. Returns the session's
+/// content for the frontend to rebuild its UI. The file is fully parsed,
 /// decoded and validated before anything is replaced: a refused file
-/// leaves the current session untouched.
-#[tauri::command]
-pub async fn load_session(app: AppHandle) -> Result<Option<LoadedSession>, AppError> {
-    tauri::async_runtime::spawn_blocking(move || load_session_blocking(&app))
-        .await
-        .map_err(|e| err("session_read_error").with_param("details", e))?
-}
-
-fn load_session_blocking(app: &AppHandle) -> Result<Option<LoadedSession>, AppError> {
-    use tauri_plugin_dialog::DialogExt;
-
-    let file_path = app
-        .dialog()
-        .file()
-        .add_filter("Wysiwyl session", &["wysiwyl", "soundmap"])
-        .blocking_pick_file();
-
-    let Some(path) = file_path else {
-        return Ok(None); // canceled
-    };
-    let path = path
-        .as_path()
-        .ok_or_else(|| err("invalid_file_path"))?
-        .to_path_buf();
-
+/// leaves the current session untouched. The caller (`open.rs`) owns the
+/// native file dialog.
+pub(crate) fn load_session_from_path(
+    app: &AppHandle,
+    path: PathBuf,
+) -> Result<LoadedSession, AppError> {
     let size = fs::metadata(&path)
         .map_err(|e| err("session_read_error").with_param("details", e))?
         .len();
@@ -655,7 +636,7 @@ fn load_session_blocking(app: &AppHandle) -> Result<Option<LoadedSession>, AppEr
 
     app.state::<SessionPaths>().allow(&path);
 
-    Ok(Some(LoadedSession {
+    Ok(LoadedSession {
         version: file.version,
         path: path.to_string_lossy().into_owned(),
         bpm: file.bpm.clamp(20, 300),
@@ -665,7 +646,7 @@ fn load_session_blocking(app: &AppHandle) -> Result<Option<LoadedSession>, AppEr
         orig_height,
         image_settings: file.image_settings,
         synths: synths_view,
-    }))
+    })
 }
 
 #[cfg(test)]

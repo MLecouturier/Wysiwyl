@@ -314,6 +314,23 @@ pub fn panic_all(app: AppHandle, state: State<SynthState>, midi_state: State<Mid
     }
 }
 
+/// Empties the synth stack (opening an image starts a new document):
+/// releases every note, drops every synth and restarts the id and
+/// display-number counters, so a fresh stack numbers from 1 again. The
+/// frontend removes the cards and clears its own per-synth state; it calls
+/// `panic_all` first so nothing keeps playing while the stack is dropped.
+#[tauri::command]
+pub fn clear_synths(state: State<SynthState>, midi_state: State<MidiState>) {
+    let mut synths = state.synths.lock_safe();
+    for synth in synths.values_mut() {
+        synth.stop_playback(&midi_state);
+    }
+    synths.clear();
+    drop(synths);
+    *state.next_id.lock_safe() = 1;
+    *state.next_display_number.lock_safe() = 1;
+}
+
 /// Playback state of a synthesizer ("stopped", "armed" or "playing"), used
 /// by the UI to decide between starting, cancelling the launch and stopping.
 #[tauri::command]

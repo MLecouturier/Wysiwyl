@@ -7,8 +7,12 @@
     "previewAlt": "Aperçu de l'image",
     "noImage": "Aucune image chargée"
   },
+  "file": {
+    "browse": "Parcourir",
+    "open": "Ouvrir une image ou une session de travail…",
+    "unsavedMessage": "Le document actuel n'a pas été enregistré. Voulez-vous enregistrer la session avant d'ouvrir « {name} » ?"
+  },
   "controls": {
-    "load": "Charger une image",
     "reset": "Réinitialiser",
     "rotate": "Pivoter de 90° (sens horaire)",
     "crop": "Recadrer l'image",
@@ -133,7 +137,7 @@
     "synthToggle": "Lancer / arrêter le synthé n°N",
     "synthMute": "Couper / rétablir le son du synthé n°N",
     "sessionSave": "Enregistrer la session",
-    "sessionOpen": "Ouvrir une session",
+    "sessionOpen": "Ouvrir un fichier (image ou session)",
     "undo": "Annuler (zones et silences)",
     "redo": "Rétablir",
     "mirror": "Ouvrir / fermer la fenêtre de projection",
@@ -159,7 +163,6 @@
   },
   "session": {
     "save": "Enregistrer la session de travail…",
-    "load": "Ouvrir une session de travail…",
     "unsavedTitle": "Modifications non enregistrées",
     "unsavedMessage": "Voulez-vous enregistrer les modifications de « {name} » avant de fermer ?",
     "unsavedMessageUntitled": "Voulez-vous enregistrer votre session avant de fermer ?",
@@ -291,7 +294,7 @@
     "noteRangeOff": "{channel} : désactivée"
   },
   "help": {
-    "controls.load": "Charge une image : chaque colonne de la grille est un pas, chaque pixel sélectionné une note (hauteur selon la couleur, force selon la saturation).",
+    "file.open": "Ouvre un fichier image (png, jpg, jpeg, bmp, gif) : l'image et les synthés actuels sont remplacés et un nouveau document sans titre commence. Ouvre un fichier de session .wysiwyl : toute la session (image, réglages, LFO, synthés) est restaurée.",
     "controls.reset": "Remet tous les réglages d'image à leur valeur par défaut (l'image n'est pas rechargée).",
     "controls.rotate": "Pivote l'image par crans de 90° ; le sens de lecture et les zones suivent l'orientation affichée.",
     "controls.crop": "Active le mode recadrage : tracez un rectangle pour n'en garder que cette partie.",
@@ -413,6 +416,7 @@
     "invalid_channel_index": "Index de canal invalide (attendu 0, 1 ou 2).",
     "no_file_selected": "Aucun fichier sélectionné.",
     "invalid_file_path": "Chemin de fichier invalide.",
+    "unsupported_file_type": "Type de fichier non pris en charge ({extension}).",
     "image_load_error": "Erreur de chargement de l'image : {details}",
     "no_image_loaded": "Aucune image chargée.",
     "no_processed_image": "Aucune image traitée disponible.",
