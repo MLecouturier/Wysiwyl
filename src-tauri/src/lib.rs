@@ -84,13 +84,11 @@ pub fn run() {
             session::load_session,
             // --- MIDI ports / programs (midi.rs) ---
             midi::list_midi_ports,
-            midi::list_midi_input_ports,
             midi::get_known_programs,
             // --- Metronome / clock (metronome.rs) ---
             metronome::start_metronome,
             metronome::stop_metronome,
             metronome::set_metronome_bpm,
-            metronome::set_clock_mode,
             metronome::set_launch_quantize,
             metronome::get_launch_quantize,
             metronome::is_metronome_running,

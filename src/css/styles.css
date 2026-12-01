@@ -100,13 +100,32 @@ h2 {
   padding: 1rem 0.25rem 1rem 1rem;
 }
 
-.chrono-area, .metronome-area, .controls-image {
+.controls-image, .controls-lfos {
   border-radius: 0.25rem;
   background-color: #262626;
 }
 
-.synth-tabs::-webkit-scrollbar, .synth-devices-wrapper::-webkit-scrollbar {
+.synth-tabs::-webkit-scrollbar, .synth-devices-wrapper::-webkit-scrollbar, .viewer-toolbar-row::-webkit-scrollbar {
   display: none;
+}
+
+.viewer-toolbar {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  height: 4.75rem;
+  background-color: #232323;
+  border-bottom: 1px solid #333;
+}
+
+.viewer-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  height: 100%;
+  padding: 0 1rem;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .image-viewer-container {
@@ -394,12 +413,53 @@ button.toggle-btn.active:hover {
   flex: 0 0 auto;
 }
 
-.controls-column-right {
-  width: 30%;
-}
-
 .controls-image {
   padding: 0.5rem 0.5rem 0;
+}
+
+.controls-lfos {
+  flex: 0 0 30%;
+  min-width: 12rem;
+  padding: 0.5rem;
+}
+
+.controls-lfos-title {
+  margin-bottom: 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #888;
+}
+
+.display-controls {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 100%;
+  padding-left: 0.75rem;
+  border-left: 1px solid #333;
+}
+.display-controls .mirror-display {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.display-controls .mirror-controls-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.display-controls .mirror-display-title {
+  line-height: 1.1;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #888;
+  white-space: nowrap;
 }
 
 .controls-set {
@@ -472,13 +532,18 @@ button.toggle-btn.active:hover {
 }
 
 .effect-panel {
-  top: 0;
-  bottom: 0;
+  top: calc(100% + 0.25rem);
+  right: 1rem;
+  left: auto;
+  bottom: auto;
   height: auto;
+  width: min(24rem, 100% - 2rem);
+  max-height: 60vh;
+  overflow-y: auto;
 }
 
 .mirror-effect-select {
-  max-width: 8rem;
+  max-width: 6rem;
   font-size: 0.85rem;
 }
 
@@ -537,23 +602,20 @@ button.toggle-btn.active:hover {
 
 .lfos-set {
   display: flex;
-  gap: 0.375rem;
-  margin-top: 0.5rem;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
 .lfo {
   display: flex;
-  flex: 1 1 0;
+  flex: 0 0 auto;
   min-width: 0;
-  height: 3.25rem;
-  border: 1px solid var(--lfo-color);
-  border-radius: 0.25rem;
-  background-color: #1e1e1e;
+  height: 4.25rem;
   overflow: hidden;
   --lfo-color: #888;
 }
 
-.lfo:not(.enabled) {
+.lfo:not(.enabled) .lfo-graph {
   border-color: color-mix(in srgb, var(--lfo-color) 45%, transparent);
 }
 
@@ -561,6 +623,9 @@ button.toggle-btn.active:hover {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
+  border: 1px solid var(--lfo-color);
+  border-radius: 0.25rem;
+  background-color: #1e1e1e;
 }
 
 .lfo-canvas {
@@ -575,20 +640,14 @@ button.toggle-btn.active:hover {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 0.15rem;
-  padding: 0 0.15rem;
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding: 0.1rem 0 0.1rem 0.25rem;
 }
 
 .lfo-power,
 .lfo-wave {
-  width: 1.35rem;
-  height: 1.35rem;
   padding: 0;
-}
-.lfo-power .material-symbols-outlined,
-.lfo-wave .material-symbols-outlined {
-  font-size: 0.95rem;
 }
 
 .lfo-power,
@@ -775,6 +834,10 @@ button.toggle-btn.active:hover {
   border-color: #e000c2;
   background-color: #e000c2;
 }
+.lfo-menu-lfos button[data-lfo="2"] {
+  border-color: #b8860b;
+  background-color: #b8860b;
+}
 .lfo-menu-lfos button:not(.active) {
   opacity: 0.35;
 }
@@ -788,65 +851,46 @@ button.toggle-btn.active:hover {
 .lfo-menu-lfos button.active[data-lfo="1"] {
   box-shadow: 0 0 0 2px rgba(224, 0, 194, 0.35);
 }
+.lfo-menu-lfos button.active[data-lfo="2"] {
+  box-shadow: 0 0 0 2px rgba(184, 134, 11, 0.35);
+}
 
 .metronome-area {
-  flex: 0 0 auto;
-  padding: 0.75rem 1rem;
-}
-
-.metronome-title {
+  flex: 1 0 20%;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-}
-
-.sync-badge {
-  padding: 0.125rem 0.5rem;
-  border-radius: 0.25rem;
-  background-color: #3a7bd5;
-  color: #1e1e1e;
-  font-size: 0.7rem;
-  font-weight: normal;
-  cursor: help;
-}
-.sync-badge.master {
-  background-color: #219a52;
+  height: 100%;
 }
 
 .metronome-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
-  margin-top: 0.5rem;
+  height: 100%;
   font-size: 0.85rem;
 }
 
-.bpm-input-group {
+.metronome-tempo {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.metronome-tempo-row {
   display: flex;
   align-items: center;
   gap: 0.5rem;
 }
 
-.bpm-step-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.bpm-step {
-  padding: 0.125rem 0.375rem;
-  border: none;
-  border-radius: 0.25rem;
-  background-color: #444;
-  color: #ccc;
-  font-size: 0.85em;
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-.bpm-step:hover {
-  background-color: #555;
-  color: #e0e0e0;
+.metronome-tempo-title {
+  line-height: 1.1;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #888;
+  white-space: nowrap;
 }
 
 .bpm-input-wrapper {
@@ -854,50 +898,37 @@ button.toggle-btn.active:hover {
 }
 
 .bpm-input {
-  width: 3.5em;
-  padding-right: 1.5rem;
+  padding: 0.25rem 0.375rem;
+  background-color: #232323;
+  color: #e0e0e0;
   border: 1px solid #333;
   border-radius: 0.25rem;
   outline: none;
-  background-color: #262626;
-  color: #e0e0e0;
-  font-size: 2.25rem;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .bpm-input::-webkit-inner-spin-button, .bpm-input::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
-
-.bpm-spinner {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  bottom: 1px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  width: 1.4rem;
+.bpm-input:hover, .bpm-input:focus {
+  border-color: #3a7bd5;
+}
+.bpm-input {
+  height: 1.75rem;
+  font-size: 0.78rem;
+  cursor: ns-resize;
+  font-size: 1rem;
+  width: 3.5rem;
 }
 
-.bpm-spinner-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1 1 0;
-  border: none;
-  background-color: transparent;
-  color: #ccc;
-  cursor: pointer;
+.bpm-input-wrapper.synced {
+  cursor: help;
 }
-.bpm-spinner-btn .material-symbols-outlined {
-  font-size: 1.05rem;
-}
-.bpm-spinner-btn:hover {
-  color: #e0e0e0;
-}
-.bpm-spinner-btn:active {
-  color: #3a7bd5;
+.bpm-input-wrapper.synced .bpm-input {
+  border-color: #3a7bd5;
+  opacity: 0.85;
+  box-shadow: 0 0 0.4rem rgba(58, 123, 213, 0.45);
 }
 
 .metronome-led {
@@ -919,8 +950,9 @@ button.toggle-btn.active:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 3rem;
-  height: 3rem;
+  height: 3.5rem;
+  width: auto;
+  aspect-ratio: 1;
 }
 
 .beat-ring {
@@ -958,33 +990,10 @@ button.toggle-btn.active:hover {
     opacity: 0;
   }
 }
-.metronome-clock {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-}
-
-.clock-mode-select,
-.clock-source-select {
-  max-width: 6rem;
-  padding: 0.125rem 0.375rem;
-  font-size: 0.85rem;
-}
-
-.clock-mode-select {
-  flex: 0 0 auto;
-}
-
-.clock-source-select {
-  max-width: 12rem;
-  flex: 1 1 0;
-}
-
 .time-signature-fields {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.125rem;
 }
 
 .time-signature-numerator {
@@ -1012,26 +1021,41 @@ button.toggle-btn.active:hover {
 }
 
 .time-signature-denominator {
-  width: 3.25rem;
+  width: 3rem;
   padding: 0.25rem 0.25rem;
   font-size: 0.78rem;
 }
 
-.time-signature-sep {
-  color: #888;
+.chrono-area {
+  flex: 1 0 25%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 100%;
+  padding-left: 0.75rem;
+  border-left: 1px solid #333;
 }
 
-.chrono-area {
+.chrono-title {
+  line-height: 1.1;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #888;
+  white-space: nowrap;
+}
+
+.chrono-controls {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 0.5rem;
-  padding: 0.75rem 1rem;
 }
 
 .timer {
-  font-size: 2rem;
+  font-size: 1rem;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   color: #e0e0e0;
@@ -1047,12 +1071,22 @@ button.toggle-btn.active:hover {
 .synth-list-header {
   display: flex;
   flex-direction: column;
-  align-items: start;
+  justify-content: center;
+  gap: 0.5rem;
   width: 100%;
+  min-height: 4.75rem;
   padding: 0.5rem 1rem;
   border-bottom: 1px solid #333;
   background-color: #232323;
   z-index: 10;
+}
+.synth-list-header .synth-list-title {
+  line-height: 1.1;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #888;
+  white-space: nowrap;
 }
 
 .synth-list-header-actions {
@@ -1165,10 +1199,18 @@ button.toggle-btn.active:hover {
   gap: 0.375rem;
   min-width: 3.25rem;
   min-height: 0;
-  padding: 6rem 0 2rem;
+  padding: 0 0 2rem;
   overflow-y: auto;
   border-right: 1px solid #333;
   background: #141414;
+}
+.synth-tabs .synth-tabs-header {
+  position: relative;
+  flex: 0 0 auto;
+  height: 4.75rem;
+  background-color: #232323;
+  border-bottom: 1px solid #333;
+  margin-bottom: 0.75rem;
 }
 
 .synth-devices {

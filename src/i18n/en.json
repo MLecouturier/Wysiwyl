@@ -44,6 +44,7 @@
     "ditherStrength": "Diffusion",
     "ditherSerpentine": "Serpentine",
     "autoLevels": "Auto levels",
+    "lfos": "LFOs",
     "lfoPower": "Turn this LFO on or off",
     "lfoAssign": "Assign an LFO to this setting",
     "lfoAssigned": "Driven by LFO {n} — double-click to clear",
@@ -73,20 +74,16 @@
   "metronome": {
     "title": "Tempo (BPM)",
     "syncBadge": "Sync DAW",
-    "masterBadge": "Clock master",
-    "clockMode": "Clock source",
-    "clockOff": "Internal",
-    "clockAuto": "Auto sync",
-    "clockInput": "Source…",
-    "clockMaster": "Master",
-    "clockSource": "MIDI input port whose clock is followed",
-    "virtualSource": "Wysiwyl (virtual — DAW)",
     "timeSignature": "Time signature (accent grid)",
     "timeSignatureNumerator": "Beats per bar (1–16)",
     "timeSignatureDenominator": "Beat unit (1, 2, 4, 8 or 16)"
   },
   "chrono": {
+    "title": "Chrono",
     "reset": "Reset timer"
+  },
+  "mirror": {
+    "title": "Mirror Display"
   },
   "synthList": {
     "title": "Synth·s",
@@ -330,6 +327,7 @@
     "controls.mirrorEffectFrontlineColored": "Tints the line with the synth's color (screen blend), making the reveal brighter and colored.",
     "controls.mirrorEffectFrontlineFade": "Cells over which the line's fade-out is spread, at each end (0 = hard edge).",
     "controls.lfoPower": "Turns this LFO on or off.",
+    "controls.lfos": "Three LFOs drive the image adjustments (and the synths' hue shift or channel volume): drag over a graph to set the frequency, the wheel fine-tunes it, a double-click restores the default. A setting's dot opens its assignment (LFO, amount, phase).",
     "controls.lfoAssign": "Assigns an LFO to this setting, or clears it with a double-click.",
     "controls.lfoAssigned": "This setting is driven by an LFO; double-click the dot to clear it.",
     "controls.lfoMenuClose": "Closes this popover.",
@@ -403,10 +401,8 @@
     "synth.programEditHint": "Bank (A–P) and program (1–128) of this channel, sent immediately; also learned from the MIDI input and saved in the session.",
     "synth.programBankManual": "Bank (A–P) sent as Bank Select MSB; empty sends no Bank Select.",
     "synth.programManual": "Program (1–128) sent as Program Change to this channel.",
-    "metronome.syncBadge": "The metronome follows an external MIDI clock: the tempo controls are disabled while it lasts.",
-    "metronome.clockMode": "Timing source: Internal (own tempo), Auto (any incoming clock), Source (only the chosen input) or Master (broadcasts its clock while playing).",
-    "metronome.clockSource": "Input port whose MIDI clock is followed in Source mode; \"Wysiwyl (virtual)\" is the app's own port.",
-    "metronome.masterBadge": "The app broadcasts its own MIDI clock to every output while a synth plays; the tempo controls stay active.",
+    "metronome.title": "Metronome tempo: click-and-drag vertically on the field (or use the wheel) to adjust it; it locks while an external MIDI clock drives the tempo.",
+    "metronome.syncBadge": "The metronome follows an external MIDI clock: the tempo controls are disabled while it lasts. The tempo source (internal, auto sync, one specific input, or master) is set in the configuration file, key \"clock_mode\".",
     "metronome.timeSignature": "Measure shared by the metronome and every synth (beats per bar and beat unit), used by the per-synth accents.",
     "metronome.timeSignatureNumerator": "Beats per bar (1–16); each beat gets one accent step.",
     "metronome.timeSignatureDenominator": "Note value of one beat (1, 2, 4, 8 or 16); sixteenth is the smallest exact unit.",

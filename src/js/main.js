@@ -17,7 +17,7 @@ import {
 } from './core/state.js';
 import { sliderToPosterizeLevels, posterizeLevelsToSlider } from './core/utils.js';
 import { installInputStepper, setTrackpadThreshold } from './audio/stepper.js';
-import { createClockSource, createTimeSignature, createLaunchQuantize } from './audio/metronome.js';
+import { createTimeSignature, createLaunchQuantize } from './audio/metronome.js';
 import { createMetronome, clampBpm } from './audio/metronome.js';
 import { createMirror } from './mirror/window.js';
 import { createMirrorEffectControls } from './mirror/controls.js';
@@ -143,9 +143,6 @@ function applyConfig(config) {
     document.querySelectorAll('.synth-block').forEach(el => refreshScaleSelects(el));
     // The note-range summary follows the configured bounds and enabled scales
     document.querySelectorAll('.synth-block').forEach(el => updateNoteRangeInfo(Number(el.dataset.synthId)));
-    // Clock source of the metronome (master / slave), persisted by the
-    // backend and applied live on its side; the selects just reflect it.
-    clockSource.hydrate(config.clock_mode, config.clock_source);
     // Global time signature: persisted by the backend, applied live. The
     // cards created before the config arrived are re-rendered for it, and
     // the metronome's beat ring is built at rest (one dot per beat unit).
@@ -196,8 +193,8 @@ window.addEventListener('locale-changed', () => {
     retranslateLfos();
     refreshDimensionsInfo();
     if (typeof syncPlayAllButton === 'function') syncPlayAllButton();
-    // The clock badge's label is locale-dependent too
-    metronome.refreshBadge();
+    // The tempo state's label (external clock) is locale-dependent too
+    metronome.refreshTempoState();
 });
 
 // ---------- Contextual help mode (live-help button) ----------
@@ -1058,9 +1055,6 @@ configureSynthCards({
 // synth volume wheel: see input-stepper.js.
 installInputStepper();
 
-// ---------- Clock source (master / slave) ----------
-const clockSource = createClockSource();
-
 // ---------- Time signature (global accent frame) ----------
 // Changing it rebuilds every card's accent grid (one slot per beat unit)
 // and the metronome's circular beat indicator (one dot per beat).
@@ -1089,10 +1083,9 @@ window.__TAURI__.event.listen('midi-program', (event) => {
 });
 
 // A MIDI device was plugged in or unplugged while the app runs: re-list the
-// output ports in every synth card and the metronome's clock-source inputs.
+// output ports in every synth card.
 window.__TAURI__.event.listen('midi-ports-changed', () => {
     refreshMidiPortSelects();
-    clockSource.refreshPorts();
 });
 
 // Hydrate the programs already learned before this page was ready

@@ -37,14 +37,14 @@ $color-selective-hover: #d35400;
 // channel, so synths on the same pair override each other's volume.
 $color-warning: #e0a016;
 
-// Identification colors of the two image-modulation LFOs (the graph, the
+// Identification colors of the three image-modulation LFOs (the graph, the
 // power button and the assignment dots on the sliders).
 $color-lfo-1: #00c2e0; // cyan (darker)
 $color-lfo-2: #e000c2; // magenta (darker)
+$color-lfo-3: #b8860b; // dark yellow
 
-// Neutral filled background for small transport controls (bpm steps)
+// Neutral filled background (scrollbar thumb)
 $color-bg-neutral: #444;
-$color-bg-neutral-hover: #555;
 
 // Panels and overlays darker than the page background
 $color-bg-panel: #1a1a1a;
@@ -56,6 +56,12 @@ $color-blue: #2121c8;
 $gradient-hue: linear-gradient(to right, #F00, #FF0, #0F0, #0FF, #00F, #F0F, #F00);
 
 $sidebar-width: 30rem;
+
+// Height of the transport bar above the viewer: shared with the synth list
+// header on the right so both columns start on the same line. 4.75rem leaves
+// the header's title + action row some slack on every platform's font metrics
+// (min-height makes it take exactly this height).
+$viewer-toolbar-height: 4.75rem;
 
 $border-radius-base: .25rem;
 $border-radius-round: 1rem;

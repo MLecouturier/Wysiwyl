@@ -16,9 +16,9 @@ import { registerEscape } from '../core/shortcuts.js';
 import { synthColors, synthEffectExcluded } from '../core/state.js';
 import { synthDisplayName } from '../synth/model.js';
 
-// The options panel overlays the chrono and tempo areas; after this idle
-// delay with no option touched it closes on its own, so those areas come
-// back without a manual click.
+// The options popover opens under the viewer toolbar; after this idle delay
+// with no option touched it closes on its own, so the viewer is uncovered
+// again without a manual click.
 const PANEL_IDLE_MS = 10000;
 
 export function createMirrorEffectControls({ getState, onEffectChange, onOptionChange, onSynthToggle }) {

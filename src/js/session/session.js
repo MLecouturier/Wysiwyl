@@ -158,13 +158,7 @@ export function createSessionState({
         if (!(e.target instanceof Element)) return;
         const btn = e.target.closest('button');
         if (!btn) return;
-        if (btn.closest(NON_SAVED_CONTAINERS)) {
-            // The BPM steppers of the metronome area do change saved state
-            if (btn.classList.contains('bpm-step') || btn.classList.contains('bpm-spinner-btn')) {
-                markDirty();
-            }
-            return;
-        }
+        if (btn.closest(NON_SAVED_CONTAINERS)) return;
         if (btn.closest('.synth-block') && !btn.closest(NON_SAVED_SYNTH_BUTTONS)) {
             markDirty();
         }

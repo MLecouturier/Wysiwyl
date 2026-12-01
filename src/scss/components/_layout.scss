@@ -31,7 +31,7 @@
     padding: 1rem .25rem 1rem 1rem;
 }
 
-// Raised block of the left column (image tools, chrono, metronome)
+// Raised block of the left column (image tools)
 %panel {
     border-radius: $border-radius-base;
     background-color: $color-bg-light;
@@ -40,4 +40,34 @@
 // Hidden scrollbar of the scrolling lists (synth tabs, synth cards)
 %no-scrollbar {
     &::-webkit-scrollbar { display: none; }
+}
+
+// --------------------------------------------------------------------------
+// Viewer toolbar (above the image viewer)
+// --------------------------------------------------------------------------
+// One row holding the metronome, the chrono and the mirror (display)
+// controls, as tall as the synth list header on the right. The row scrolls
+// horizontally with a hidden scrollbar on narrow windows; the options
+// popover of the projection effect is a sibling (not inside the scrolling
+// row) so it opens over the viewer instead of being clipped.
+.viewer-toolbar {
+    position: relative; // anchor of the effect options popover
+    z-index: 20;        // the popover paints over the viewer
+    flex: 0 0 auto;
+    height: $viewer-toolbar-height;
+    background-color: $color-bg-medium;
+    border-bottom: 1px solid $color-border;
+}
+
+.viewer-toolbar-row {
+    @extend %no-scrollbar;
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    height: 100%;
+    // Tight vertical padding: the metronome group stacks a title line above
+    // its tempo row, and both must fit the shared bar height.
+    padding: 0 1rem;
+    overflow-x: auto;
+    overflow-y: hidden;
 }

@@ -1,5 +1,6 @@
 // ==========================================================================
-// Image controls (left column, under the viewer)
+// Image controls (left column, under the viewer) and the display group of
+// the viewer toolbar
 // ==========================================================================
 // The ids are JS hooks, never styled. The pure layout glue (rows, columns,
 // fillers) lives in the markup as utility classes; only components with
@@ -11,13 +12,64 @@
     flex: 0 0 auto;
 }
 
-.controls-column-right {
-    width: 30%;
-}
-
 .controls-image {
     @extend %panel;
     padding: .5rem .5rem 0;
+}
+
+// Dedicated LFO column of the controls area: the space freed by the
+// metronome and chrono (now in the viewer toolbar). Same panel look as the
+// image tools; the compact graphs stack at its top, under a small heading.
+.controls-lfos {
+    @extend %panel;
+    flex: 0 0 30%;
+    min-width: 12rem;
+    padding: .5rem;
+}
+
+// Column heading, styled like the synth-card section titles
+.controls-lfos-title {
+    margin-bottom: .5rem;
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .03em;
+    color: $color-text-muted;
+}
+
+// Mirror / display group of the viewer toolbar: projection toggle, effect
+// selector and its options, zone overlay and original/comparison toggle.
+.display-controls {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    height: 100%;
+    padding-left: .75rem;
+    border-left: 1px solid $color-border;
+
+    .mirror-display {
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: .5rem;
+    }
+
+    .mirror-controls-row {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+    }
+
+    .mirror-display-title {
+        line-height: 1.1;
+        font-size: .7rem;
+        font-weight: 600;
+        letter-spacing: .03em;
+        color: $color-text-muted;
+        white-space: nowrap;
+    }
 }
 
 // A column of grouped sliders, never wider than the sidebar
@@ -104,20 +156,25 @@
     box-shadow: $shadow-panel;
 }
 
-// Options panel of the active projection effect: overlays the chrono and
-// tempo areas (anchored on their relative wrapper) instead of pushing
-// the display row above. Stretches over the whole wrapper, unlike the
-// crop/transform panels that hang below their row.
+// Options popover of the active projection effect: opens under the viewer
+// toolbar (anchored on it) and floats over the top of the viewer, so the
+// bar itself stays a single line. Scrolls if an effect declares many
+// options.
 .effect-panel {
-    top: 0;
-    bottom: 0;
+    top: calc(100% + .25rem);
+    right: 1rem;
+    left: auto;
+    bottom: auto;
     height: auto;
+    width: min(24rem, calc(100% - 2rem));
+    max-height: 60vh;
+    overflow-y: auto;
 }
 
-// Effect selector of the projection mirror, in the display row next to
-// the mirror buttons. Compact: the effect names must not stretch the row.
+// Effect selector of the projection mirror, in the display group next to
+// the mirror buttons. Compact: the effect names must not stretch the bar.
 .mirror-effect-select {
-    max-width: 8rem;
+    max-width: 6rem;
     font-size: .85rem;
 }
 
@@ -192,27 +249,24 @@
 // ==========================================================================
 // Image modulation LFOs
 // ==========================================================================
-// Three side-by-side widgets under the adjustment sliders. Each shows the
-// waveform with a moving playhead, a power toggle and a waveform cycler
-// stacked on the right, and the frequency (drag over the graph to set it)
-// in the bottom-left corner. The assignment buttons (added by lfo.js in
-// each slider's .control-head) open the shared .lfo-menu popover.
+// Two widgets stacked in the dedicated column, next to the image tools.
+// Each shows the waveform with a moving playhead, a power toggle and a
+// waveform cycler stacked on the right, and the frequency (drag over the
+// graph to set it) in the bottom-left corner. The assignment buttons
+// (added by lfo.js in each slider's .control-head) open the shared
+// .lfo-menu popover.
 
 .lfos-set {
     display: flex;
-    gap: .375rem;
-    margin-top: .5rem;
+    flex-direction: column;
+    gap: .5rem;
 }
 
 .lfo {
     display: flex;
-    flex: 1 1 0;
+    flex: 0 0 auto;
     min-width: 0;
-    height: 3.25rem;
-    // Frame in the LFO's own color, so the two oscillators stay identifiable.
-    border: 1px solid var(--lfo-color);
-    border-radius: $border-radius-base;
-    background-color: $color-bg-dark;
+    height: 4.25rem;
     overflow: hidden;
     // Overridden per LFO by lfo.js; the fallback keeps the base look valid
     --lfo-color: #{$color-text-muted};
@@ -222,7 +276,9 @@
 // power button. The base rule's plain color is the fallback for engines
 // without color-mix().
 .lfo:not(.enabled) {
-    border-color: color-mix(in srgb, var(--lfo-color) 45%, transparent);
+    .lfo-graph {
+        border-color: color-mix(in srgb, var(--lfo-color) 45%, transparent);
+    }
 }
 
 // The graph area stops before the button column: the waveform never runs
@@ -231,6 +287,10 @@
     position: relative;
     flex: 1 1 auto;
     min-width: 0;
+    // Frame in the LFO's own color, so the two oscillators stay identifiable.
+    border: 1px solid var(--lfo-color);
+    border-radius: $border-radius-base;
+    background-color: $color-bg-dark;
 }
 
 .lfo-canvas {
@@ -245,18 +305,14 @@
     flex: 0 0 auto;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: .15rem;
-    padding: 0 .15rem;
+    justify-content: space-between;
+    gap: .25rem;
+    padding: .1rem 0 .1rem .25rem;
 }
 
 .lfo-power,
 .lfo-wave {
-    width: 1.35rem;
-    height: 1.35rem;
     padding: 0;
-
-    .material-symbols-outlined { font-size: .95rem; }
 }
 
 // The power button always wears the LFO's color — dimmed while the LFO is off,
@@ -439,7 +495,7 @@
 
         &:hover { border-color: $color-text-muted; }
 
-        // The two LFOs are colored discs; "None" stays an empty ring. Its
+        // The LFOs are colored discs; "None" stays an empty ring. Its
         // outline is kept light so it clearly reads as the control that clears
         // an assignment (a specific :hover is needed to stay lighter than the
         // generic hover above).
@@ -447,11 +503,13 @@
         &[data-lfo="-1"]:hover { border-color: $color-text-primary; }
         &[data-lfo="0"] { border-color: $color-lfo-1; background-color: $color-lfo-1; }
         &[data-lfo="1"] { border-color: $color-lfo-2; background-color: $color-lfo-2; }
+        &[data-lfo="2"] { border-color: $color-lfo-3; background-color: $color-lfo-3; }
 
         // The unselected dots fade back; the selected one wears a colored halo.
         &:not(.active) { opacity: .35; }
         &.active[data-lfo="-1"] { background-color: $color-text-secondary; box-shadow: 0 0 0 2px rgba($color-text-muted, .35); }
         &.active[data-lfo="0"] { box-shadow: 0 0 0 2px rgba($color-lfo-1, .35); }
         &.active[data-lfo="1"] { box-shadow: 0 0 0 2px rgba($color-lfo-2, .35); }
+        &.active[data-lfo="2"] { box-shadow: 0 0 0 2px rgba($color-lfo-3, .35); }
     }
 }

@@ -40,19 +40,6 @@ pub struct MidiPortInfo {
     pub is_virtual: bool,
 }
 
-/// An entry of the MIDI input port list, offered when choosing the
-/// metronome's clock sync source. Unlike output ports, input ports are
-/// identified by name: it is the exact string the input listeners report
-/// (and the value stored in the config as the sync source).
-#[derive(Serialize, Clone)]
-pub struct MidiInputPortInfo {
-    pub name: String,
-    /// True for the app's own virtual input port, the route a DAW's MIDI
-    /// clock takes into the app.
-    #[serde(rename = "isVirtual")]
-    pub is_virtual: bool,
-}
-
 /// An open output connection, with the stable OS identifier of the port
 /// it was opened on (empty for the app's virtual port). Port indexes are
 /// positional: after a hot-plug the same index may designate another
@@ -417,39 +404,6 @@ fn clock_target_ports(app: &AppHandle) -> Vec<usize> {
     ports
 }
 
-/// Lists the available MIDI input ports, offered as the metronome's clock
-/// sync source in `Input` mode. The names match exactly those the input
-/// listeners report, so the config-stored source filters the right
-/// port. On unix the app's own virtual input port comes last, labeled as
-/// the DAW's route; the app's own virtual output port (which also shows
-/// up here as a source) is hidden, as in the input listeners.
-#[tauri::command]
-pub fn list_midi_input_ports() -> Vec<MidiInputPortInfo> {
-    let mut ports = Vec::new();
-    if let Ok(midi_in) = MidiInput::new("Wysiwyl") {
-        for port in midi_in.ports().iter() {
-            let name = midi_in.port_name(port).unwrap_or_default();
-            #[cfg(unix)]
-            if name == VIRTUAL_PORT_NAME {
-                continue;
-            }
-            if name.is_empty() {
-                continue;
-            }
-            ports.push(MidiInputPortInfo {
-                name,
-                is_virtual: false,
-            });
-        }
-    }
-    #[cfg(unix)]
-    ports.push(MidiInputPortInfo {
-        name: VIRTUAL_PORT_NAME.to_string(),
-        is_virtual: true,
-    });
-    ports
-}
-
 // ---------------------------------------------------------------------------
 // MIDI input: learning the programs selected on the instruments
 // ---------------------------------------------------------------------------
@@ -599,8 +553,8 @@ pub fn start_port_watcher(app: AppHandle) {
                 if last_inputs.as_ref() != Some(&inputs) {
                     if last_inputs.is_some() {
                         connect_new_inputs(&app, &state);
-                        // Same for the metronome's clock-source list, fed by
-                        // the input ports.
+                        // The UI re-lists the output ports on this event:
+                        // a hot-plug usually changes both sides at once.
                         let _ = app.emit("midi-ports-changed", ());
                     }
                     last_inputs = Some(inputs);

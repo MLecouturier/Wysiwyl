@@ -44,6 +44,7 @@
     "ditherStrength": "Diffusion",
     "ditherSerpentine": "Serpentine",
     "autoLevels": "Auto-niveaux",
+    "lfos": "LFOs",
     "lfoPower": "Allumer ou éteindre ce LFO",
     "lfoAssign": "Associer un LFO à ce réglage",
     "lfoAssigned": "Piloté par le LFO {n} — double-clic pour dissocier",
@@ -73,20 +74,16 @@
   "metronome": {
     "title": "Tempo (BPM)",
     "syncBadge": "Synchro DAW",
-    "masterBadge": "Horloge maître",
-    "clockMode": "Source d'horloge",
-    "clockOff": "Interne",
-    "clockAuto": "Synch. auto",
-    "clockInput": "Source…",
-    "clockMaster": "Maître",
-    "clockSource": "Port d'entrée MIDI dont l'horloge est suivie",
-    "virtualSource": "Wysiwyl (virtuel — DAW)",
     "timeSignature": "Mesure (grille d'accent)",
     "timeSignatureNumerator": "Temps par mesure (1–16)",
     "timeSignatureDenominator": "Valeur de note d'un temps (1, 2, 4, 8 ou 16)"
   },
   "chrono": {
+    "title": "Chrono",
     "reset": "Remettre le chrono à zéro"
+  },
+  "mirror": {
+    "title": "Affichage Miroir"
   },
   "synthList": {
     "title": "Synth·s",
@@ -330,6 +327,7 @@
     "controls.mirrorEffectFrontlineColored": "Colore la ligne avec la couleur du synthé (fusion écran) : la révélation devient plus lumineuse et colorée.",
     "controls.mirrorEffectFrontlineFade": "Nombre de cases sur lesquelles l'atténuation de la ligne est répartie, à chaque extrémité (0 = bord net).",
     "controls.lfoPower": "Allume ou éteint ce LFO.",
+    "controls.lfos": "Trois LFO pilotent les réglages de l'image (et le décalage de teinte ou le volume des synthés) : glissez sur un graphe pour régler la fréquence, la molette l'ajuste finement, un double-clic revient à la valeur par défaut. La pastille d'un réglage ouvre son association (LFO, amplitude, phase).",
     "controls.lfoAssign": "Associe un LFO à ce réglage, ou le dissocie par un double-clic.",
     "controls.lfoAssigned": "Ce réglage est piloté par un LFO ; double-cliquez sur la pastille pour dissocier.",
     "controls.lfoMenuClose": "Ferme ce menu.",
@@ -403,10 +401,8 @@
     "synth.programEditHint": "Banque (A–P) et program (1–128) de ce canal, envoyés immédiatement ; aussi appris depuis l'entrée MIDI et conservés dans la session.",
     "synth.programBankManual": "Banque (A–P) envoyée en Bank Select MSB ; vide n'envoie aucun Bank Select.",
     "synth.programManual": "Program (1–128) envoyé en Program Change sur ce canal.",
-    "metronome.syncBadge": "Le métronome suit une horloge MIDI externe : les contrôles de tempo sont désactivés tant qu'elle dure.",
-    "metronome.clockMode": "Source du tempo : Interne (tempo propre), Synch. auto (toute horloge entrante), Source (seulement l'entrée choisie) ou Maître (diffuse son horloge pendant la lecture).",
-    "metronome.clockSource": "Port d'entrée dont l'horloge MIDI est suivie en mode Source ; « Wysiwyl (virtuel) » est le port propre à l'app.",
-    "metronome.masterBadge": "L'app diffuse sa propre horloge MIDI vers toutes les sorties tant qu'un synthé joue ; les contrôles de tempo restent actifs.",
+    "metronome.title": "Tempo du métronome : cliquez-glissez verticalement sur le champ (ou utilisez la molette) pour l'ajuster ; il se verrouille quand une horloge MIDI externe pilote le tempo.",
+    "metronome.syncBadge": "Le métronome suit une horloge MIDI externe : les contrôles de tempo sont désactivés tant qu'elle dure. La source du tempo (interne, synchro auto, une entrée précise ou maître) se règle dans le fichier de configuration, clé « clock_mode ».",
     "metronome.timeSignature": "Mesure partagée par le métronome et tous les synthés (temps par mesure et valeur de note), utilisée par les accents des synthés.",
     "metronome.timeSignatureNumerator": "Temps par mesure (1–16) ; chaque temps reçoit un pas d'accent.",
     "metronome.timeSignatureDenominator": "Valeur de note d'un temps (1, 2, 4, 8 ou 16) ; la double croche est la plus petite unité exacte.",

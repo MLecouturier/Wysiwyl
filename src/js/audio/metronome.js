@@ -1,16 +1,17 @@
-// Metronome and its clock source: BPM controls, tick LED, sync badge
-// and the master/slave clock mode selects.
+// Metronome: BPM controls and tick LED.
 
 import { t } from '../core/i18n.js';
 import { clampBpm } from '../core/utils.js';
+import { attachVerticalDrag } from '../core/drag-value.js';
 import { appEvents } from '../core/state.js';
 import { createMetronomeLead } from './metronome-lead.js';
 
-// Metronome domain: the BPM controls, the tick LED and the DAW-sync /
-// master-clock badge. Owns the BPM input; the caller injects the
-// cross-domain hooks it needs (the zone-label refresh on a tempo change,
-// the play-state probe before stopping, and the cleanup run when the
-// metronome goes idle).
+// Metronome domain: the BPM controls, the tick LED and the DAW-sync state.
+// Owns the BPM input; the caller injects the cross-domain hooks it needs
+// (the zone-label refresh on a tempo change, the play-state probe before
+// stopping, and the cleanup run when the metronome goes idle). The clock
+// mode itself (internal / auto / one input / master) is a config-file
+// setting applied by the backend; the UI only reflects an incoming clock.
 
 // Whole-number clamp to 20–300, shared with the session code
 export { clampBpm };
@@ -29,18 +30,9 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
     const metronomeLed = document.querySelector('#metronome-led');
     const beatRing = document.querySelector('.beat-ring');
     const denominatorSelect = document.querySelector('#time-signature-denominator');
-    const syncBadge = document.querySelector('#sync-badge');
-    const bpmMinus10 = document.querySelector('#bpm-minus10');
-    const bpmMinus5 = document.querySelector('#bpm-minus5');
-    const bpmPlus5 = document.querySelector('#bpm-plus5');
-    const bpmPlus10 = document.querySelector('#bpm-plus10');
-    const bpmUpBtn = document.querySelector('#bpm-up');
-    const bpmDownBtn = document.querySelector('#bpm-down');
-    const bpmControls = [bpmMinus10, bpmMinus5, bpmPlus5, bpmPlus10, bpmUpBtn, bpmDownBtn];
 
     let running = false;
     let synced = false;
-    let master = false;
     // Last beat applied to the display: the lead may show a beat ahead of the
     // authoritative tick, which then becomes a no-op (see applyBeat).
     let lastShownBeat = -1;
@@ -109,34 +101,37 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
             bpmInput.value = clampBpm(bpm);
         }
         bpmInput.disabled = value;
-        bpmControls.forEach(btn => { btn.disabled = value; });
         // The seconds display of the zones value must follow the DAW's
         // measured BPM (a no-op recomputation in the other display modes)
         updateZonesLabels();
-        refreshBadge();
+        refreshTempoState();
     }
 
-    // The badge reflects the current clock state: "Sync DAW" (tempo
-    // controls locked) or "Clock master" (broadcasting to the outputs).
-    // The data-i18n-title follows so the contextual help matches the state.
-    function refreshBadge() {
-        const isMaster = master && !synced;
-        syncBadge.classList.toggle('master', isMaster);
-        syncBadge.classList.toggle('hidden', !(synced || master));
-        const key = isMaster ? 'metronome.masterBadge' : 'metronome.syncBadge';
-        syncBadge.textContent = t(key);
-        syncBadge.title = t(key);
-        syncBadge.dataset.i18nTitle = key;
+    // A blue border around the tempo field signals that the tempo comes from
+    // an external MIDI clock (the field is then read-only). The state class
+    // lives on the wrapper: a disabled input ignores the pointer, so the
+    // wrapper is what carries the tooltip. `title`/`aria-label` follow the
+    // state, so the colour is never the only cue and the contextual help
+    // (help.metronome.syncBadge) keeps working.
+    function refreshTempoState() {
+        const wrapper = bpmInput.closest('.bpm-input-wrapper');
+        wrapper.classList.toggle('synced', synced);
+        const label = t('metronome.title') + (synced ? ` — ${t('metronome.syncBadge')}` : '');
+        bpmInput.setAttribute('aria-label', label);
+        if (synced) {
+            wrapper.title = t('metronome.syncBadge');
+            wrapper.dataset.i18nTitle = 'metronome.syncBadge';
+        } else {
+            wrapper.removeAttribute('title');
+            delete wrapper.dataset.i18nTitle;
+        }
     }
 
-    bpmMinus10.addEventListener('click', () => applyBpm(getBpm() - 10));
-    bpmMinus5.addEventListener('click', () => applyBpm(getBpm() - 5));
-    bpmPlus5.addEventListener('click', () => applyBpm(getBpm() + 5));
-    bpmPlus10.addEventListener('click', () => applyBpm(getBpm() + 10));
-
-    // Custom ±1 spinner arrows (replacing the native, uncolorable ones)
-    bpmUpBtn.addEventListener('click', () => applyBpm(getBpm() + 1));
-    bpmDownBtn.addEventListener('click', () => applyBpm(getBpm() - 1));
+    // Vertical click-and-drag on the tempo field, like the synths' numeric
+    // inputs: the value previews live, the backend is told once on release
+    // (through the `change` listener below). The field is disabled while a
+    // DAW clock drives the tempo, which also disables the gesture.
+    attachVerticalDrag(bpmInput, { min: 20, max: 300, step: 1, defaultValue: 120 });
 
     // Direct keyboard input: validated on blur or on "Enter"
     bpmInput.addEventListener('change', () => applyBpm(getBpm()));
@@ -309,19 +304,18 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
         applyBeat(beat, beatInBar, beats);
     });
 
-    // DAW sync and master clock: while an external MIDI clock (24 ppqn)
-    // streams in, the metronome follows it and the tempo controls are
-    // disabled — the backend pushes the measured BPM so the display keeps
-    // showing the DAW's tempo. In master mode the app broadcasts its own
-    // clock: the badge shows the master state, and the controls stay active.
-    // Each event only carries the fields of its transition: a master-only
-    // event must not reset the sync state, and vice versa.
+    // DAW sync: while an external MIDI clock (24 ppqn) streams in, the
+    // metronome follows it and the tempo controls are disabled — the backend
+    // pushes the measured BPM so the display keeps showing the DAW's tempo.
+    // The clock mode itself is a config-file setting with no UI (see README).
     listen('metronome-sync', (event) => {
-        const { synced: s, bpm, master: m } = event.payload ?? {};
-        if (m !== undefined) master = Boolean(m);
+        const { synced: s, bpm } = event.payload ?? {};
         if (s !== undefined) setSynced(Boolean(s), Number(bpm));
-        else refreshBadge();
     });
+
+    // Initial label (the field has no accessible name otherwise); the sync
+    // state updates it from the events.
+    refreshTempoState();
 
     return {
         getBpm,
@@ -331,115 +325,10 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
         stopIfIdle,
         markStopped: () => { running = false; resetBeatDisplay(); },
         isRunning: () => running,
-        refreshBadge,
+        refreshTempoState,
         setBeatsPerBar,
         setLeadMs: lead.setLeadMs,
     };
-}
-
-// Metronome clock source (master / slave) selects: the mode and the input
-// port to follow. The backend persists the choice and applies it live; the
-// selects only reflect it and push changes.
-
-const CLOCK_MODES = ['off', 'auto', 'input', 'master'];
-
-export function createClockSource() {
-    const { invoke } = window.__TAURI__.core;
-
-    const clockModeSelect = document.querySelector('#clock-mode-select');
-    const clockSourceSelect = document.querySelector('#clock-source-select');
-
-    // Persisted source applied once the port list is populated (both arrive
-    // asynchronously); null = nothing pending.
-    let pendingClockSource = null;
-    let clockPortsLoaded = false;
-
-    function updateVisibility() {
-        clockSourceSelect.classList.toggle('hidden', clockModeSelect.value !== 'input');
-    }
-
-    // Applies the config's clock mode/source to the selects once both are
-    // known: the mode select directly, the source once the port list has
-    // arrived (the stored port may have disappeared since).
-    function hydrate(mode, source) {
-        clockModeSelect.value = CLOCK_MODES.includes(mode) ? mode : 'auto';
-        if (source) {
-            pendingClockSource = source;
-            applyPending();
-        }
-        updateVisibility();
-    }
-
-    // Reverts to Auto on both sides (the change persists, like any mode
-    // change): used when the selected/saved input port no longer exists.
-    function revertToAuto() {
-        clockModeSelect.value = 'auto';
-        updateVisibility();
-        invoke('set_clock_mode', { mode: 'auto', source: null })
-            .catch(err => console.error('Error in set_clock_mode:', err));
-    }
-
-    function applyPending() {
-        if (pendingClockSource === null || !clockPortsLoaded) return;
-        const name = pendingClockSource;
-        pendingClockSource = null;
-        const option = clockSourceSelect.querySelector(`option[value="${CSS.escape(name)}"]`);
-        if (option) {
-            clockSourceSelect.value = name;
-        } else {
-            // The saved input port no longer exists (device unplugged, or no
-            // input port at all)
-            revertToAuto();
-        }
-    }
-
-    function apply() {
-        const mode = clockModeSelect.value;
-        updateVisibility();
-        // Guard: "Source…" needs a selected port (an empty list disables the
-        // option, but stay safe against a stale select)
-        if (mode === 'input' && !clockSourceSelect.value) {
-            clockModeSelect.value = 'auto';
-            return;
-        }
-        invoke('set_clock_mode', {
-            mode,
-            source: mode === 'input' ? clockSourceSelect.value : null,
-        }).catch(err => console.error('Error in set_clock_mode:', err));
-    }
-
-    // Input ports offered as the sync source (the backend opens every input
-    // port for the app's lifetime). The app's own virtual port is the route
-    // a DAW's MIDI clock takes. Loaded at startup and again on a hot-plug
-    // (see the backend's `midi-ports-changed` event), preserving the current
-    // selection while it still exists.
-    function loadClockPorts() {
-        const previous = clockSourceSelect.value;
-        invoke('list_midi_input_ports').then(ports => {
-            // Port names come from the OS: built as text nodes, never parsed
-            // as HTML (an arbitrary virtual port name must not inject markup)
-            clockSourceSelect.replaceChildren(...ports.map(p =>
-                new Option(p.isVirtual ? t('metronome.virtualSource') : p.name, p.name)
-            ));
-            if (previous && ports.some(p => p.name === previous)) {
-                clockSourceSelect.value = previous;
-            } else if (previous && clockModeSelect.value === 'input') {
-                // The followed source vanished (device unplugged): fall back
-                // to Auto, as the startup path does.
-                revertToAuto();
-            }
-            // Without any input port the "Source…" mode is meaningless
-            clockModeSelect.querySelector('option[value="input"]').disabled = ports.length === 0;
-            clockPortsLoaded = true;
-            applyPending();
-        }).catch(err => console.error('Error in list_midi_input_ports:', err));
-    }
-    loadClockPorts();
-
-    clockModeSelect.addEventListener('change', apply);
-    clockSourceSelect.addEventListener('change', apply);
-
-    return { hydrate, refreshPorts: loadClockPorts };
 }
 
 // Global time signature: the frame the per-synth accent patterns are read

@@ -17,7 +17,7 @@ Wysiwyl is a Tauri desktop app that turns an image into music: load a picture, t
 - **Projection window** (second screen, fullscreen): stacks the original and the processed grid. A masking effect pierces the top layer — *Drag* (a fading trail behind each playhead) or *Frontline* (the perpendicular line) — with adjustable length, fade and tint. The "Show original" toggle swaps the two stacked layers. Zones are hidden by default and cycled with a button (all synths / visible only / none).
 
 ### LFOs
-- Two LFOs (cyan, magenta) with 5 waveforms (sine, triangle, saw, square, sample & hold) and a frequency set by dragging the graph (in Hz or metronome beats; double-click resets).
+- Three LFOs (cyan, magenta, dark yellow) with 5 waveforms (sine, triangle, saw, square, sample & hold) and a frequency set by dragging the graph (in Hz or metronome beats; double-click resets).
 - Each LFO can drive any adjustable setting — the seven image sliders, plus each synth's hue shift and channel volume — with its own amount and phase (100 % = anti-phase). One LFO can drive several settings. A dot next to a slider assigns it; a ghost thumb and the readout follow the modulated value.
 
 ### Synthesizers
@@ -46,9 +46,9 @@ Create any number of independent synthesizers, each reading the grid on its own 
 
 ### Using Wysiwyl with a DAW
 - **Virtual port** "Wysiwyl" (output): appears as a MIDI input in the DAW to drive a software instrument. Windows has no virtual ports — use loopMIDI instead.
-- **Tempo sync**: the app also exposes a virtual input port; send the DAW's MIDI clock to it and the metronome follows the project tempo ("Sync DAW" badge, controls disabled, sixteenth-note alignment). Ableton Live on macOS ignores virtual ports: use the IAC bus.
+- **Tempo sync**: the app also exposes a virtual input port; send the DAW's MIDI clock to it and the metronome follows the project tempo (blue border around the tempo field, controls disabled, sixteenth-note alignment). Ableton Live on macOS ignores virtual ports: use the IAC bus.
 - **Launch quantization in sync mode**: the beat counter follows the incoming clock, so the measure's origin is the moment the app engaged the clock — there is no Song Position Pointer, and the bar is therefore not aligned on the DAW's absolute song position. A synth armed for the "next bar" starts on the first downbeat after the sync engaged.
-- **Clock source** (config `clock_mode`): *Internal* (own tempo only), *Auto* (default, follows any incoming clock), *Source…* (only the chosen input), *Master* (broadcasts its own 24 ppqn clock to every output while playing).
+- **Clock source** (configuration file, key `clock_mode`): *Internal* (own tempo only), *Auto* (default, follows any incoming clock), *Input* (only the input named by `clock_source`) or *Master* (broadcasts its own 24 ppqn clock to every output while playing). This setting has no control in the UI: edit it in the file (reloaded live). In *Input* mode, `clock_source` must be the exact name of an input port — a missing or stale name means no clock is followed.
 - The transport always stays in Wysiwyl; the clock only carries the tempo (and, in master mode, the play state).
 
 ### Work Sessions

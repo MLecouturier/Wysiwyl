@@ -17,7 +17,7 @@ Wysiwyl est une application desktop Tauri qui transforme une image en musique : 
 - **Fenêtre de projection** (second écran, plein écran) : superpose l'original et la grille traitée. Un effet de masquage perce la couche du dessus — *Drag* (une traînée s'estompant derrière chaque tête de lecture) ou *Frontline* (la ligne perpendiculaire) — avec longueur, fondu et teinte réglables. La bascule « Voir l'original » échange les deux couches. Les zones sont masquées par défaut et se cyclent avec un bouton (tous les synthés / visibles seulement / aucun).
 
 ### LFO
-- Deux LFO (cyan, magenta) à 5 formes d'onde (sinus, triangle, dent de scie, carré, échantillon & maintien) et une fréquence réglée en glissant sur le graphe (en Hz ou en temps de métronome ; double-clic pour réinitialiser).
+- Trois LFO (cyan, magenta, jaune sombre) à 5 formes d'onde (sinus, triangle, dent de scie, carré, échantillon & maintien) et une fréquence réglée en glissant sur le graphe (en Hz ou en temps de métronome ; double-clic pour réinitialiser).
 - Chaque LFO peut piloter n'importe quel réglage ajustable — les sept curseurs d'image, plus le décalage de teinte et le volume de canal de chaque synthé — avec sa propre amplitude et sa phase (100 % = opposition de phase). Un LFO peut piloter plusieurs réglages. Une pastille à côté d'un curseur l'assigne ; un pouce fantôme et la valeur suivent la modulation.
 
 ### Synthétiseurs
@@ -46,9 +46,9 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 
 ### Utiliser Wysiwyl avec un DAW
 - **Port virtuel** « Wysiwyl » (sortie) : apparaît comme une entrée MIDI dans le DAW pour piloter un instrument logiciel. Windows n'a pas de ports virtuels — utilisez loopMIDI.
-- **Synchro de tempo** : l'application expose aussi un port d'entrée virtuel ; dirigez-y le MIDI clock du DAW et le métronome suit le tempo du projet (badge « Sync DAW », contrôles désactivés, alignement sur les doubles croches). Ableton Live sur macOS ignore les ports virtuels : utilisez le bus IAC.
+- **Synchro de tempo** : l'application expose aussi un port d'entrée virtuel ; dirigez-y le MIDI clock du DAW et le métronome suit le tempo du projet (bordure bleue autour du champ tempo, contrôles désactivés, alignement sur les doubles croches). Ableton Live sur macOS ignore les ports virtuels : utilisez le bus IAC.
 - **Quantification du lancement en synchro** : le compteur de temps suit l'horloge entrante, donc l'origine de la mesure est le moment où l'application a accroché l'horloge — il n'y a pas de Song Position Pointer, et la mesure n'est donc pas alignée sur la position absolue du DAW. Un synthé armé pour la « prochaine mesure » démarre au premier temps fort suivant l'accrochage.
-- **Source d'horloge** (config `clock_mode`) : *Internal* (tempo propre uniquement), *Auto* (défaut, suit toute horloge entrante), *Source…* (seulement l'entrée choisie), *Master* (diffuse sa propre horloge 24 ppqn sur toutes les sorties pendant la lecture).
+- **Source d'horloge** (fichier de configuration, clé `clock_mode`) : *Interne* (tempo propre uniquement), *Auto* (défaut, suit toute horloge entrante), *Input* (seulement l'entrée nommée par `clock_source`) ou *Master* (diffuse sa propre horloge 24 ppqn sur toutes les sorties pendant la lecture). Ce réglage n'a pas de contrôle dans l'interface : il s'édite dans le fichier (rechargé à chaud). En mode *Input*, `clock_source` doit être le nom exact d'un port d'entrée — un nom absent ou obsolète revient à ne suivre aucune horloge.
 - Le transport reste toujours dans Wysiwyl ; l'horloge ne porte que le tempo (et, en mode maître, l'état de lecture).
 
 ### Sessions de travail

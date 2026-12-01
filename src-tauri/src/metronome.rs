@@ -1542,8 +1542,8 @@ fn effective_note_for(
 }
 
 /// Source of the metronome's timing: the internal tempo, or a MIDI
-/// clock. Persisted in the config file (snake_case) and applied at
-/// startup; runtime changes go through the `set_clock_mode` command.
+/// clock. Persisted in the config file (snake_case), applied at startup
+/// and on every hot reload of that file.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ClockMode {
@@ -1840,7 +1840,8 @@ pub struct MetronomeState {
     /// by the metronome thread.
     pub clock: ClockState,
     /// Current clock mode, encoded as a u8 (see `ClockMode`): read by the
-    /// metronome thread on every wake and changed by the UI at any time.
+    /// metronome thread on every wake and changed by a config reload at
+    /// any time.
     mode: Arc<AtomicU8>,
     /// Input port name the sync follows in `Input` mode (exact match with
     /// the names reported by the MIDI input listeners). Rarely read or
@@ -2244,36 +2245,6 @@ pub fn set_launch_quantize(state: tauri::State<MetronomeState>, mode: LaunchQuan
 #[tauri::command]
 pub fn get_launch_quantize(state: tauri::State<MetronomeState>) -> LaunchQuantize {
     state.launch_quantize()
-}
-
-/// Sets the metronome's clock mode (and its input source in `Input`
-/// mode): applies it live and persists it in the config file so it is
-/// restored on the next launch. `Input` without a source falls back to
-/// `Auto` (same sanitization as the config file).
-#[tauri::command]
-pub fn set_clock_mode(
-    app: AppHandle,
-    metronome: State<'_, MetronomeState>,
-    config: State<'_, ConfigState>,
-    mode: ClockMode,
-    source: Option<String>,
-) {
-    let (mode, source) = match mode {
-        ClockMode::Input if source.as_deref().is_some_and(|s| !s.trim().is_empty()) => {
-            (ClockMode::Input, source.map(|s| s.trim().to_string()))
-        }
-        ClockMode::Input => (ClockMode::Auto, None),
-        mode => (mode, None),
-    };
-    metronome.apply_clock_mode(mode, source.clone());
-    // Snapshot under the lock, write the file outside of it (see locks.rs)
-    let snapshot = {
-        let mut cfg = config.config.lock_safe();
-        cfg.clock_mode = mode;
-        cfg.clock_source = source;
-        cfg.clone()
-    };
-    crate::config::save_config(&app, &snapshot);
 }
 
 #[tauri::command]

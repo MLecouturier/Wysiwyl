@@ -1,12 +1,13 @@
 // ==========================================================================
 // Image modulation LFOs
 // ==========================================================================
-// Three low-frequency oscillators living under the image sliders. Each one
-// drives the image adjustment sliders it is assigned to: the slider value
-// is the *center* of the oscillation, the assignment's amplitude (percent
-// of the slider's half-range) and phase offset (percentage; 100 % = anti-phase)
-// shape the offset applied on top. The offsets are injected into the render params by
-// image/editor.js — the backend never hears about the LFOs.
+// Three low-frequency oscillators living in the LFO column next to the
+// image tools. Each one drives the image adjustment sliders it is assigned
+// to: the slider value is the *center* of the oscillation, the assignment's
+// amplitude (percent of the slider's half-range) and phase offset
+// (percentage; 100 % = anti-phase) shape the offset applied on top. The
+// offsets are injected into the render params by image/editor.js — the
+// backend never hears about the LFOs.
 //
 // A single rAF loop animates the graphs and drives a throttled re-render
 // (~15 fps) while at least one enabled LFO is assigned to a slider. The
@@ -20,7 +21,7 @@ import { appEvents, viewer } from '../core/state.js';
 import { currentBpm } from '../audio/metronome.js';
 import { isWheelNotch, getTrackpadThreshold, WHEEL_ACCUM_RESET_MS } from '../audio/stepper.js';
 
-const LFO_COUNT = 2;
+const LFO_COUNT = 3;
 
 // Waveform ids (also the values persisted in the session and the keys of
 // the controls.lfoWave* labels).
@@ -73,8 +74,9 @@ function tickRange(bpm) {
     return { min: 1, max: Math.max(1, Math.floor(freqToTicks(FREQ_MIN, bpm))) };
 }
 
-// Identification colors of the LFOs (see _variables.scss): cyan, magenta.
-const LFO_COLORS = ['#00c2e0', '#e000c2'];
+// Identification colors of the LFOs (see _variables.scss): cyan, magenta,
+// dark yellow.
+const LFO_COLORS = ['#00c2e0', '#e000c2', '#b8860b'];
 
 // Image adjustment sliders the LFOs can be assigned to.
 const IMAGE_TARGETS = ['brightness', 'contrast', 'vibrance', 'clarity', 'texture', 'simplify', 'posterize'];
@@ -864,7 +866,7 @@ function initMenu() {
     menu = document.getElementById('lfo-menu');
     if (!menu) return;
 
-    // The LFO picker is a row of dots (None / 1 / 2): label each one for
+    // The LFO picker is a row of dots (None / 1 / 2 / 3): label each one for
     // accessibility and wire the selection.
     menu.querySelectorAll('.lfo-menu-lfo').forEach(btn => {
         const idx = Number(btn.dataset.lfo);
