@@ -7,6 +7,7 @@ import {
     SLIDER_STEPS, MIN_CELLS,
     sliderToCells, cellsToSlider,
     sliderToPosterizeLevels, posterizeLevelsToSlider,
+    sliderToDitherLevels, complementInRange,
 } from '../src/js/core/utils.js';
 
 test('sliderToCells clamps to the grid bounds', () => {
@@ -54,4 +55,43 @@ test('posterizeLevelsToSlider maps off and legacy values', () => {
     assert.equal(posterizeLevelsToSlider(1), 0);
     // A level above the current maximum clamps to the strongest position
     assert.equal(posterizeLevelsToSlider(255), 1);
+});
+
+test('sliderToDitherLevels folds the off notch onto the level scale', () => {
+    // Dithering always needs at least 2 levels: the "off" position and the
+    // first notch both mean the weakest (most levels) setting.
+    assert.equal(sliderToDitherLevels(0), 64);
+    assert.equal(sliderToDitherLevels(1), 64);
+    assert.equal(sliderToDitherLevels(SLIDER_STEPS), 2);
+    // Away from the off notch it follows the posterize scale exactly
+    for (const v of [1, 100, 500, 900, SLIDER_STEPS]) {
+        assert.equal(sliderToDitherLevels(v), sliderToPosterizeLevels(v));
+    }
+    // Never null, and monotonic non-increasing
+    let prev = 65;
+    for (let v = 0; v <= SLIDER_STEPS; v += 25) {
+        const levels = sliderToDitherLevels(v);
+        assert.ok(levels <= prev, `not monotonic at v=${v}`);
+        prev = levels;
+    }
+});
+
+test('complementInRange mirrors a slider value and is an involution', () => {
+    assert.equal(complementInRange(80, 0, 100), 20);
+    assert.equal(complementInRange(0, 0, 100), 100);
+    assert.equal(complementInRange(100, 0, 100), 0);
+    for (const v of [0, 1, 20, 50, 80, 100]) {
+        assert.equal(complementInRange(complementInRange(v, 0, 100), 0, 100), v);
+    }
+});
+
+test('the dither toggle mirrors Posterize into Levels on the slider scale', () => {
+    // The documented example: 8 levels ↔ 58 levels
+    const p8 = posterizeLevelsToSlider(8);
+    const mirrored = complementInRange(p8, 0, SLIDER_STEPS);
+    assert.equal(sliderToDitherLevels(mirrored), 58);
+    // "Off" mirrors to the strongest dither level (2 levels)
+    assert.equal(sliderToDitherLevels(complementInRange(0, 0, SLIDER_STEPS)), 2);
+    // The slider-position mapping is an involution
+    assert.equal(complementInRange(mirrored, 0, SLIDER_STEPS), p8);
 });

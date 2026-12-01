@@ -136,6 +136,21 @@ export function posterizeLevelsToSlider(levels) {
     return v;
 }
 
+// Dither levels share the posterize scale while dithering is active, but
+// the dither stage always needs at least 2 levels: the "off" notch (0) is
+// folded onto the first notch (64 levels), keeping the scale continuous.
+export function sliderToDitherLevels(v) {
+    return sliderToPosterizeLevels(Math.max(1, v));
+}
+
+// Mirrors a slider value within its range. Applied twice it returns the
+// original value, which the dither toggle uses to swap both shared sliders
+// between their normal (Simplify/Posterize) and dither (Diffusion/Levels)
+// meanings without losing the previous state.
+export function complementInRange(value, min, max) {
+    return min + max - value;
+}
+
 // Decodes the raw IPC format the backend uses for processed images:
 // an 8-byte header (width and height as little-endian u32) followed by
 // the flat RGBA bytes. Pure, no DOM.

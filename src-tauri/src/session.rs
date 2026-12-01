@@ -43,8 +43,6 @@ pub struct SessionUi {
     pub dither_levels: u8,
     #[serde(default = "default_dither_strength")]
     pub dither_strength: f32,
-    #[serde(default)]
-    pub dither_serpentine: bool,
     /// Zone display mode of the projection mirror (see
     /// `deserialize_mirror_zones_mode`). Absent when the frontend state
     /// predates the three-mode toggle.
@@ -196,8 +194,6 @@ pub struct SessionImageSettings {
     pub dither_levels: u8,
     #[serde(default = "default_dither_strength")]
     pub dither_strength: f32,
-    #[serde(default)]
-    pub dither_serpentine: bool,
     /// Zone display mode of the projection mirror (see SessionUi).
     #[serde(
         alias = "mirror_show_zones",
@@ -492,7 +488,6 @@ fn save_session_blocking(
             dither: ui.dither,
             dither_levels: ui.dither_levels,
             dither_strength: ui.dither_strength,
-            dither_serpentine: ui.dither_serpentine,
             mirror_zones_mode: ui.mirror_zones_mode,
             mirror_effect: ui.mirror_effect,
             mirror_effect_options: ui.mirror_effect_options,
@@ -832,7 +827,6 @@ mod tests {
             dither: false,
             dither_levels: 4,
             dither_strength: 100.0,
-            dither_serpentine: false,
             mirror_zones_mode: "active".into(),
             mirror_effect: "none".into(),
             mirror_effect_options: HashMap::new(),
@@ -887,7 +881,6 @@ mod tests {
             dither: true,
             dither_levels: 2,
             dither_strength: 80.0,
-            dither_serpentine: true,
             mirror_zones_mode: "all".into(),
             mirror_effect: "drag".into(),
             mirror_effect_options: HashMap::from([
@@ -916,7 +909,6 @@ mod tests {
         assert!(restored.dither);
         assert_eq!(restored.dither_levels, 2);
         assert_eq!(restored.dither_strength, 80.0);
-        assert!(restored.dither_serpentine);
         assert_eq!(restored.lfos.len(), 1);
         assert!(restored.lfos[0].enabled);
         assert_eq!(restored.lfos[0].waveform, "saw");

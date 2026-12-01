@@ -11,7 +11,7 @@ Wysiwyl is a Tauri desktop app that turns an image into music: load a picture, t
 ### Image
 - Native load dialog; preview with an original/processed toggle.
 - Pixel grid: number of columns (log slider, height deduced from the aspect ratio); shrinking the grid re-clips the zones.
-- Adjustments: brightness, contrast, vibrance, posterize, texture, clarity, simplify and auto levels, plus Floyd–Steinberg dithering (levels, diffusion, serpentine). Double-click a slider to reset it.
+- Adjustments: brightness, contrast, vibrance, posterize, texture, clarity, simplify and auto levels, plus Floyd–Steinberg dithering. While dithering is on, the Simplify and Posterize sliders drive its diffusion and levels; flipping the toggle mirrors both sliders so the two modes stay coherent. Double-click a slider to reset it.
 - Rotation (90° steps), crop (free or 1:1 / 4:3 / 3:2 / 16:9), fine rotation and perspective; zoom/pan the preview with the wheel and drag.
 - While a synth plays, the structural controls (load, rotate, crop, transform, grid) lock; value adjustments stay live and apply at the next step.
 - **Projection window** (second screen, fullscreen): stacks the original and the processed grid. A masking effect pierces the top layer — *Drag* (a fading trail behind each playhead) or *Frontline* (the perpendicular line) — with adjustable length, fade and tint. The "Show original" toggle swaps the two stacked layers. Zones are hidden by default and cycled with a button (all synths / visible only / none).

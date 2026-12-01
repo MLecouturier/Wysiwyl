@@ -10,7 +10,8 @@ import { viewer } from '../core/state.js';
 import { appEvents } from '../core/state.js';
 import {
     SLIDER_STEPS, MIN_CELLS, sliderToCells, cellsToSlider,
-    sliderToPosterizeLevels,
+    sliderToPosterizeLevels, posterizeLevelsToSlider, sliderToDitherLevels,
+    complementInRange,
 } from '../core/utils.js';
 import { decodePixelResponse } from '../core/utils.js';
 import { computeZoomedLayout } from '../core/geometry.js';
@@ -64,13 +65,13 @@ const simplifyValue = document.querySelector('#simplify-value');
 const autoLevelsBtn = document.querySelector('#auto-levels-btn');
 const dimensionsInfo = document.querySelector('#dimensions-info');
 const ditherBtn = document.querySelector('#dither-btn');
-const ditherOptionBtn = document.querySelector('#dither-option-btn');
-const ditherPanel = document.querySelector('#dither-panel');
-const ditherLevels = document.querySelector('#dither-levels');
-const ditherLevelsValue = document.querySelector('#dither-levels-value');
-const ditherStrength = document.querySelector('#dither-strength');
-const ditherStrengthValue = document.querySelector('#dither-strength-value');
-const ditherSerpentineBtn = document.querySelector('#dither-serpentine-btn');
+const controls = document.querySelector('#controls');
+const simplifyLabel = simplify.closest('label');
+const posterizeLabel = posterize.closest('label');
+const simplifyHead = simplifyLabel.querySelector('.control-head > span');
+const posterizeHead = posterizeLabel.querySelector('.control-head > span');
+const DEFAULT_DITHER_LEVELS = 8;
+const DEFAULT_DITHER_STRENGTH = 100;
 
 // Crop state, exported so main.js's shared pixelOverlay listeners can
 // drive it without a large accessor surface.
@@ -93,23 +94,73 @@ function modulatedValue(el, targetId) {
   return Math.min(max, Math.max(min, base + offset));
 }
 
+export function isDitherActive() {
+  return ditherBtn.classList.contains('active');
+}
+
 export function buildParams() {
+  const dither = isDitherActive();
+  const posterizeSlider = modulatedValue(posterize, 'posterize');
+  const simplifySlider = modulatedValue(simplify, 'simplify');
   return {
     grid_width:       currentGridWidth(),
     grid_height:      null,              // always deduced from the ratio
     contrast:         modulatedValue(contrast, 'contrast'),
     brightness:       modulatedValue(brightness, 'brightness'),
     vibrance:         modulatedValue(vibrance, 'vibrance'),
-    posterize_levels: sliderToPosterizeLevels(modulatedValue(posterize, 'posterize')),
+    // While dithering, the posterize and simplify sliders drive the dither
+    // stage instead: the plain stages are bypassed so nothing double-applies.
+    posterize_levels: dither ? null : sliderToPosterizeLevels(posterizeSlider),
     texture:          modulatedValue(texture, 'texture'),
     clarity:          modulatedValue(clarity, 'clarity'),
-    simplify:         modulatedValue(simplify, 'simplify'),
+    simplify:         dither ? 0 : simplifySlider,
     auto_levels:      autoLevelsBtn.classList.contains('active'),
-    dither:            ditherBtn.classList.contains('active'),
-    dither_levels:     Number(ditherLevels.value),
-    dither_strength:   Number(ditherStrength.value),
-    dither_serpentine: ditherSerpentineBtn.classList.contains('active'),
+    dither,
+    dither_levels:     sliderToDitherLevels(posterizeSlider),
+    dither_strength:   simplifySlider,
   };
+}
+
+// The two shared sliders change meaning while dithering: Simplification
+// becomes the error Diffusion, Posterization becomes the Niveaux. Their
+// label text, tooltip keys and readouts follow, and the `dither-mode` class
+// lets other modules (the LFO readout) show the matching value scale.
+function syncDitherModeLabels() {
+  const on = isDitherActive();
+  controls.classList.toggle('dither-mode', on);
+
+  const setLabel = (label, head, key) => {
+    label.dataset.i18nTitle = key;
+    label.title = t(key);
+    head.dataset.i18n = key;
+    head.textContent = t(key);
+  };
+
+  if (on) {
+    setLabel(simplifyLabel, simplifyHead, 'controls.ditherStrength');
+    setLabel(posterizeLabel, posterizeHead, 'controls.ditherLevels');
+  } else {
+    setLabel(simplifyLabel, simplifyHead, 'controls.simplify');
+    setLabel(posterizeLabel, posterizeHead, 'controls.posterize');
+  }
+}
+
+// The two shared sliders are mirrored when the dither toggle flips:
+// Simplification ↔ Diffusion (0–100) and Posterize ↔ Levels (slider
+// positions). Both mappings are involutions, so toggling twice restores
+// the previous state. `complementInRange` keeps the slider ranges in one
+// place (0–100 for simplify, 0–SLIDER_STEPS for posterize).
+function invertSharedSliders(on) {
+  simplify.value = complementInRange(
+    Number(simplify.value), Number(simplify.min), Number(simplify.max));
+  if (on && Number(posterize.value) === 0) {
+    // Special case: entering dither from Posterize "off" seeds a visible
+    // level count (8) rather than the mirror's 2-level end of the scale.
+    posterize.value = posterizeLevelsToSlider(DEFAULT_DITHER_LEVELS);
+  } else {
+    posterize.value = complementInRange(
+      Number(posterize.value), Number(posterize.min), Number(posterize.max));
+  }
 }
 
 // ---------- Display ----------
@@ -163,11 +214,15 @@ export function syncLabels() {
   textureValue.textContent    = Number(texture.value).toFixed(0);
   clarityValue.textContent    = Number(clarity.value).toFixed(0);
   simplifyValue.textContent   = Number(simplify.value).toFixed(0);
-  ditherLevelsValue.textContent   = Number(ditherLevels.value).toFixed(0);
-  ditherStrengthValue.textContent = Number(ditherStrength.value).toFixed(0);
+  syncDitherModeLabels();
 
-  const p = sliderToPosterizeLevels(Number(posterize.value));
-  posterizeValue.textContent = p ? t('controls.posterizeLevels', { count: p }) : t('controls.posterizeOff');
+  if (isDitherActive()) {
+    const levels = sliderToDitherLevels(Number(posterize.value));
+    posterizeValue.textContent = t('controls.posterizeLevels', { count: levels });
+  } else {
+    const p = sliderToPosterizeLevels(Number(posterize.value));
+    posterizeValue.textContent = p ? t('controls.posterizeLevels', { count: p }) : t('controls.posterizeOff');
+  }
 }
 
 // ---------- Refresh ----------
@@ -259,7 +314,6 @@ loadBtn.addEventListener('click', async () => {
 
     exitCropMode();
     closeTransformPanel();
-    closeDitherPanel();
 
     viewer.origWidth   = result.orig_width;
     viewer.origHeight  = result.orig_height;
@@ -547,7 +601,6 @@ export function enterCropMode() {
     if (!viewer.hasImage || cropState.mode) return;
     cancelZonePicking();
     closeTransformPanel();
-    closeDitherPanel();
     resetZoom(); // crop works on the fit view, not on a magnified one
     cropState.mode = true;
     cropState.rect = null;
@@ -767,7 +820,6 @@ export function openTransformPanel() {
     if (!viewer.hasImage || transformActive) return;
     cancelZonePicking();
     exitCropMode();
-    closeDitherPanel();
     resetZoom(); // the transform preview is evaluated on the fit view
     transformActive = true;
     transformBtn.classList.add('active');
@@ -871,70 +923,19 @@ transformApplyBtn.addEventListener('click', async () => {
 });
 
 // ---------- Dithering (Floyd-Steinberg) ----------
-// The toggle arms the finishing quantization step; the options panel is a
-// live popover (its sliders re-render the grid immediately) that closes on
-// its own after a short idle, like the projection effect options.
-const DITHER_PANEL_IDLE_MS = 10000;
-let ditherPanelOpen = false;
-let ditherPanelCloseTimer = 0;
-
-function armDitherPanelClose() {
-    clearTimeout(ditherPanelCloseTimer);
-    ditherPanelCloseTimer = 0;
-    if (!ditherPanelOpen) return;
-    ditherPanelCloseTimer = setTimeout(closeDitherPanel, DITHER_PANEL_IDLE_MS);
-}
-
-export function openDitherPanel() {
-    if (!viewer.hasImage || ditherPanelOpen) return;
-    cancelZonePicking();
-    exitCropMode();
-    closeTransformPanel();
-    ditherPanelOpen = true;
-    ditherOptionBtn.classList.add('active');
-    ditherPanel.classList.remove('hidden');
-    armDitherPanelClose();
-}
-
-export function closeDitherPanel() {
-    if (!ditherPanelOpen) return;
-    ditherPanelOpen = false;
-    clearTimeout(ditherPanelCloseTimer);
-    ditherPanelCloseTimer = 0;
-    ditherOptionBtn.classList.remove('active');
-    ditherPanel.classList.add('hidden');
-}
-
+// The toggle arms the finishing quantization step. While active, the shared
+// Simplification and Posterization sliders become its Diffusion and Niveaux
+// (see buildParams and syncDitherModeLabels): no separate options panel.
+// Flipping the mode mirrors both sliders so the two modes stay linked.
 ditherBtn.addEventListener('click', () => {
-    if (!viewer.hasImage) return;
-    ditherBtn.classList.toggle('active');
-    appEvents.emit('session-dirty');
-    scheduleRefresh();
+  if (!viewer.hasImage) return;
+  const on = !isDitherActive();
+  invertSharedSliders(on);
+  ditherBtn.classList.toggle('active', on);
+  appEvents.emit('session-dirty');
+  syncLabels();
+  scheduleRefresh();
 });
-
-ditherOptionBtn.addEventListener('click', () => {
-    ditherPanelOpen ? closeDitherPanel() : openDitherPanel();
-});
-
-ditherSerpentineBtn.addEventListener('click', () => {
-    ditherSerpentineBtn.classList.toggle('active');
-    appEvents.emit('session-dirty');
-    scheduleRefresh();
-});
-
-[ditherLevels, ditherStrength].forEach(el => {
-    el.addEventListener('input', () => {
-        syncLabels();
-        scheduleRefresh();
-    });
-});
-
-// Any interaction inside the panel pushes the idle auto-close back
-ditherPanel.addEventListener('input', armDitherPanelClose);
-ditherPanel.addEventListener('click', armDitherPanelClose);
-
-// A transient popover goes before the interactive modes (crop/transform at 40)
-registerEscape(50, () => ditherPanelOpen, closeDitherPanel);
 
 // ---------- Reset ----------
 resetBtn.addEventListener('click', () => {
@@ -948,9 +949,6 @@ resetBtn.addEventListener('click', () => {
   simplify.value   = 0;
   autoLevelsBtn.classList.remove('active');
   ditherBtn.classList.remove('active');
-  ditherLevels.value = 8;
-  ditherStrength.value = 100;
-  ditherSerpentineBtn.classList.remove('active');
   resetLfos(); // LFOs off, every assignment dropped
 
   appEvents.emit('session-dirty');
@@ -981,13 +979,18 @@ const sliderDefaults = new Map([
   [texture, 0],
   [clarity, 0],
   [simplify, 0],
-  [ditherLevels, 8],
-  [ditherStrength, 100],
 ]);
+// The shared sliders reset to their dither defaults while dithering.
+function sliderDefault(el) {
+  if (isDitherActive() && el === simplify) return DEFAULT_DITHER_STRENGTH;
+  if (isDitherActive() && el === posterize) return posterizeLevelsToSlider(DEFAULT_DITHER_LEVELS);
+  return sliderDefaults.get(el);
+}
 sliderDefaults.forEach((def, el) => {
   el.addEventListener('dblclick', () => {
-    if (el.value == def) return;
-    el.value = def;
+    const target = sliderDefault(el) ?? def;
+    if (Number(el.value) === Number(target)) return;
+    el.value = target;
     appEvents.emit('session-dirty');
     syncLabels();
     scheduleRefresh();

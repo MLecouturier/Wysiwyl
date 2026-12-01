@@ -14,7 +14,7 @@
 // loop stops when no LFO is enabled.
 
 import { t } from '../core/i18n.js';
-import { sliderToPosterizeLevels } from '../core/utils.js';
+import { sliderToPosterizeLevels, sliderToDitherLevels } from '../core/utils.js';
 import { freqToTicks, ticksToFreq } from '../core/timing.js';
 import { registerEscape } from '../core/shortcuts.js';
 import { appEvents, viewer } from '../core/state.js';
@@ -80,6 +80,9 @@ const LFO_COLORS = ['#00c2e0', '#e000c2', '#b8860b'];
 
 // Image adjustment sliders the LFOs can be assigned to.
 const IMAGE_TARGETS = ['brightness', 'contrast', 'vibrance', 'clarity', 'texture', 'simplify', 'posterize'];
+// The controls row carries `dither-mode` while the dithering toggle is on:
+// the posterize slider then shows dither levels instead of posterize levels.
+const controlsRoot = document.querySelector('#controls');
 const IMAGE_TARGET_SET = new Set(IMAGE_TARGETS);
 
 // Per-synth modulation targets are keyed "synth:<id>" (hue shift) and
@@ -1097,7 +1100,9 @@ function imageTargetDisplay(key) {
     if (!label) return null;
     if (key === 'posterize') {
         return (v) => {
-            const levels = sliderToPosterizeLevels(v);
+            const levels = controlsRoot?.classList.contains('dither-mode')
+                ? sliderToDitherLevels(v)
+                : sliderToPosterizeLevels(v);
             label.textContent = levels
                 ? t('controls.posterizeLevels', { count: levels })
                 : t('controls.posterizeOff');

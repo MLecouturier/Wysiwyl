@@ -89,15 +89,15 @@ pub struct AdjustmentParams {
     pub auto_levels: bool,
     /// Floyd-Steinberg dithering: quantizes each channel to `dither_levels`
     /// steps while diffusing the quantization error to the neighboring
-    /// pixels. An independent finishing step, applied after posterize.
+    /// pixels. While it is active, the frontend routes the posterize and
+    /// simplify sliders to `dither_levels`/`dither_strength` and disables
+    /// the plain posterize and simplify stages.
     #[serde(default)]
     pub dither: bool,
     #[serde(default = "default_dither_levels")]
     pub dither_levels: u8,
     #[serde(default = "default_dither_strength")]
     pub dither_strength: f32,
-    #[serde(default)]
-    pub dither_serpentine: bool,
 }
 
 pub(crate) fn default_dither_levels() -> u8 {
@@ -556,16 +556,11 @@ pub(crate) fn render_processed(original: &DynamicImage, params: &AdjustmentParam
         }
     }
 
-    // Floyd-Steinberg dithering, an independent finishing step: it
-    // quantizes on its own level count and diffuses the error, so it runs
-    // after (and composes with) the plain posterize above.
+    // Floyd-Steinberg dithering, a finishing step that quantizes on its own
+    // level count and diffuses the error. The frontend disables the plain
+    // posterize and simplify stages while it is active.
     if params.dither {
-        img = floyd_steinberg_dither(
-            &img,
-            params.dither_levels,
-            params.dither_strength,
-            params.dither_serpentine,
-        );
+        img = floyd_steinberg_dither(&img, params.dither_levels, params.dither_strength);
     }
 
     img
@@ -671,16 +666,8 @@ fn posterize(img: &DynamicImage, levels: u8) -> DynamicImage {
 /// onto the not-yet-processed neighbors with the classic Floyd-Steinberg
 /// weights (7/16 right, 3/16 bottom-left, 5/16 bottom, 1/16 bottom-right),
 /// scaled by `strength` (a percentage in [0, 100]; 0 disables the diffusion,
-/// leaving a plain posterize). `serpentine` alternates the scan direction
-/// every other row, which spreads the residual error more evenly and avoids
-/// the diagonal "worm" artifacts of a single-direction scan. Alpha is copied
-/// through unchanged.
-fn floyd_steinberg_dither(
-    img: &DynamicImage,
-    levels: u8,
-    strength: f32,
-    serpentine: bool,
-) -> DynamicImage {
+/// leaving a plain posterize). Alpha is copied through unchanged.
+fn floyd_steinberg_dither(img: &DynamicImage, levels: u8, strength: f32) -> DynamicImage {
     let step = 255.0 / (levels.max(2) as f32 - 1.0);
     let amount = (strength / 100.0).clamp(0.0, 1.0);
 
@@ -702,13 +689,7 @@ fn floyd_steinberg_dither(
     let h = height as i64;
 
     for y in 0..h {
-        // Serpentine: right-to-left on odd rows, so the error always flows
-        // toward the pixels still to be processed.
-        let left_to_right = !serpentine || y % 2 == 0;
-        let dir = if left_to_right { 1i64 } else { -1i64 };
-
-        for i in 0..w {
-            let x = if left_to_right { i } else { w - 1 - i };
+        for x in 0..w {
             let idx = (y * w + x) as usize;
 
             let mut err = [0.0f32; 3];
@@ -725,7 +706,7 @@ fn floyd_steinberg_dither(
             px[1] = quant[1];
             px[2] = quant[2];
 
-            // Diffuse the error onto the neighbors, in the scan direction
+            // Diffuse the error onto the not-yet-processed neighbors
             let spread = |work: &mut Vec<[f32; 3]>, nx: i64, ny: i64, factor: f32| {
                 if nx >= 0 && nx < w && ny >= 0 && ny < h {
                     let nidx = (ny * w + nx) as usize;
@@ -734,10 +715,10 @@ fn floyd_steinberg_dither(
                     }
                 }
             };
-            spread(&mut work, x + dir, y, 7.0 / 16.0);
-            spread(&mut work, x - dir, y + 1, 3.0 / 16.0);
+            spread(&mut work, x + 1, y, 7.0 / 16.0);
+            spread(&mut work, x - 1, y + 1, 3.0 / 16.0);
             spread(&mut work, x, y + 1, 5.0 / 16.0);
-            spread(&mut work, x + dir, y + 1, 1.0 / 16.0);
+            spread(&mut work, x + 1, y + 1, 1.0 / 16.0);
         }
     }
 
@@ -1211,8 +1192,7 @@ mod tests {
                 buf.put_pixel(x, y, image::Rgba([v, v, v, 255]));
             }
         }
-        let out =
-            floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf), 2, 100.0, false).to_rgba8();
+        let out = floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf), 2, 100.0).to_rgba8();
         assert!(out.pixels().all(|p| p[0] == 0 || p[0] == 255));
     }
 
@@ -1223,15 +1203,14 @@ mod tests {
         // mix of black and white pixels.
         let buf = image::RgbaImage::from_pixel(8, 8, image::Rgba([128, 128, 128, 255]));
         let dithered =
-            floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf.clone()), 2, 100.0, false)
-                .to_rgba8();
+            floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf.clone()), 2, 100.0).to_rgba8();
         let has_black = dithered.pixels().any(|p| p[0] == 0);
         let has_white = dithered.pixels().any(|p| p[0] == 255);
         assert!(has_black && has_white, "the error must be diffused");
 
         // At strength 0 the diffusion is off: a plain (uniform) quantize
         assert!(
-            floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf), 2, 0.0, false)
+            floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf), 2, 0.0)
                 .to_rgba8()
                 .pixels()
                 .all(|p| p[0] == 255)
@@ -1239,7 +1218,7 @@ mod tests {
     }
 
     #[test]
-    fn floyd_steinberg_preserves_alpha_and_serpentine_quantizes() {
+    fn floyd_steinberg_preserves_alpha() {
         let mut buf = image::RgbaImage::new(8, 8);
         for y in 0..8 {
             for x in 0..8 {
@@ -1247,7 +1226,7 @@ mod tests {
                 buf.put_pixel(x, y, image::Rgba([v, v, v, 90]));
             }
         }
-        let out = floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf), 4, 100.0, true).to_rgba8();
+        let out = floyd_steinberg_dither(&DynamicImage::ImageRgba8(buf), 4, 100.0).to_rgba8();
         assert!(
             out.pixels().all(|p| p[3] == 90),
             "alpha must be copied through"
