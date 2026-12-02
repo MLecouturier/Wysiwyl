@@ -43,7 +43,10 @@ pub struct PickedFile {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OpenedFile {
     Image { image: LoadedImageInfo },
-    Session { session: LoadedSession },
+    // Boxed: a LoadedSession is much larger than the image payload, and
+    // clippy::large_enum_variant is fatal in CI (-D warnings). Box<T> keeps
+    // the serialized shape unchanged.
+    Session { session: Box<LoadedSession> },
 }
 
 /// The file picked by the last `pick_open_file`, waiting for
@@ -142,7 +145,9 @@ pub async fn open_picked_file(app: AppHandle) -> Result<OpenedFile, AppError> {
             }
             OpenKind::Session => {
                 let session = load_session_from_path(&app, path)?;
-                Ok(OpenedFile::Session { session })
+                Ok(OpenedFile::Session {
+                    session: Box::new(session),
+                })
             }
         }
     })
