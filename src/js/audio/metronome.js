@@ -387,6 +387,13 @@ export function createTimeSignature({ onSignatureChange } = {}) {
         }
     }
 
+    // Vertical click-and-drag on the numerator, like the BPM field: the value
+    // previews live and is committed once on release (through the `change`
+    // listener below). An empty field starts from 4.
+    attachVerticalDrag(numeratorInput, {
+        min: 1, max: TIME_SIGNATURE_MAX_NUMERATOR, step: 1, defaultValue: 4,
+    });
+
     numeratorInput.addEventListener('change', push);
     denominatorSelect.addEventListener('change', push);
 

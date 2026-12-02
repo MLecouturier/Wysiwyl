@@ -987,6 +987,11 @@ export function createSynthElement(id, cfg = null) {
             setWandAdjacent(false);
         }
     });
+    // Vertical click-and-drag on the wand's tolerance: the value is read
+    // directly when the image is clicked, so the live preview is enough.
+    attachVerticalDrag(el.querySelector('.magic-wand-tolerance'), {
+        min: 1, max: 255, step: 1, defaultValue: 32,
+    });
 
     // Select all: the whole image as a single zone (one run per row,
     // no cell enumeration — a large grid must not materialize every
@@ -1559,7 +1564,14 @@ export async function renumberSynthIds() {
     const blocks = Array.from(synthListBody.querySelectorAll('.synth-block'));
     const order = blocks.map(el => Number(el.dataset.synthId));
     if (order.length === 0) return;
-    if (order.every((id, i) => id === i + 1)) return;
+    if (order.every((id, i) => id === i + 1)) {
+        // The ids already match the display order, but the stack may have
+        // been reordered (or a caller needs the id-keyed listeners to
+        // re-normalize their order): keep the composition notification
+        // consistent so the scenes, mirror and effect panel resync too.
+        appEvents.emit('synth-list-changed');
+        return;
+    }
 
     await invoke('set_synth_order', { order });
 

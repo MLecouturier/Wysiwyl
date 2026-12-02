@@ -49,7 +49,6 @@ $synth-title-width: 16rem;
     // same mechanism as the tab's --synth-tab-color): a thin 1px border
     // all around, plus the color disc next to the title.
     border: 1px solid var(--synth-color, #{$color-border});
-    border-radius: $border-radius-base;
 }
 
 // --------------------------------------------------------------------------

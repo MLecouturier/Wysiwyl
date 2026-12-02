@@ -184,7 +184,7 @@
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
-    gap: .25rem;
+    gap: .125rem;
     overflow-y: auto;
 }
 
@@ -202,8 +202,8 @@
     border-top-color: var(--synth-tab-color, #{$color-border});
     border-left-color: var(--synth-tab-color, #{$color-border});
     border-bottom-color: var(--synth-tab-color, #{$color-border});
-    border-top-left-radius: $border-radius-base;
-    border-bottom-left-radius: $border-radius-base;
+    border-top-left-radius: $border-radius-medium;
+    border-bottom-left-radius: $border-radius-medium;
     padding: .125rem .25rem .5rem 0;
     user-select: none;
 
@@ -323,9 +323,8 @@
     display: flex;
     flex-direction: column;
     flex: 0 0 auto;
-    gap: .375rem;
+    gap: .125rem;
     min-height: 0;
-    padding: .5rem 1rem;
     border-top: 1px solid $color-border;
     background-color: $color-bg-medium;
 }
@@ -334,6 +333,7 @@
     display: flex;
     align-items: center;
     gap: .5rem;
+    padding: .25rem .5rem;
 }
 
 // Collapsed panel: only the header (toggle, title, add) remains, freeing the
@@ -355,7 +355,7 @@
     @extend %no-scrollbar;
     display: flex;
     flex-direction: column;
-    gap: .25rem;
+    // gap: .125rem;
     // Five scene rows max: one row is 1.75rem (the tallest control) plus
     // .4rem of vertical padding and 2px of borders, with .25rem between rows.
     // Beyond that the list scrolls, without showing a scrollbar.
@@ -371,11 +371,14 @@
     align-items: center;
     gap: .25rem;
     min-width: 0;
-    padding: .2rem .3rem;
+    padding: .2rem .3rem .2rem 0;
     border: 1px solid $color-border;
-    border-radius: $border-radius-base;
     background-color: $color-bg-light;
     user-select: none;
+
+    &:nth-of-type(2n+2) {
+        background-color: $color-bg-dark;
+    }
 
     &.empty { border-style: dashed; }
 
@@ -427,6 +430,8 @@
     border-color: $color-accent-alt;
     background-color: $color-accent-alt;
     color: #fff;
+    width: 1.5rem;
+    height: 1.5rem;
 
     &:hover {
         border-color: $color-accent-alt-hover;
@@ -477,7 +482,7 @@
     align-items: center;
     flex: 0 0 auto;
     gap: .2rem;
-    height: 1.35rem;
+    height: 1.5rem;
     padding: 0 .3rem;
     border: 1px solid $color-border;
     border-radius: $border-radius-base;

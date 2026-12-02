@@ -458,6 +458,8 @@ function handleSynthIdsRenumbered({ order } = {}) {
 }
 
 function handleSynthListChanged() {
+    // Pruning also reorders every membership by the current live order, so
+    // the toggles of each scene always follow the synth-tabs after a drag.
     scenes = dedupeEmptyScenes(pruneScenes(scenes, liveSynthIds()));
     renderScenes();
 }

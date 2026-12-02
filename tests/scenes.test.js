@@ -97,6 +97,22 @@ test('rekeying follows the synth id renumbering', () => {
     ]);
 });
 
+test('reordering synth tabs also updates the scene toggle order', () => {
+    // The scene contains the old synths 1 and 3. Dragging old 3 above old 1
+    // gives the order [3, 1, 2]: their new ids are 1 and 2, so the toggles
+    // must read [1, 2] in that new stack order.
+    const scene = createScene([1, 3], [1, 2, 3]);
+    const rekeyed = rekeyScenes([scene], [3, 1, 2]);
+    assert.deepEqual(rekeyed[0].synthIds, [1, 2]);
+    assert.equal(rekeyed[0].uid, scene.uid);
+
+    // The same order change reaches the scenes through synth-list-changed,
+    // which re-normalizes memberships against the current live order even
+    // when no id renumbering is needed.
+    const normalized = pruneScenes([scene], [3, 1, 2]);
+    assert.deepEqual(normalized[0].synthIds, [3, 1]);
+});
+
 test('scenes round-trip through the session payload', () => {
     const scenes = [
         createScene([2, 1], [1, 2]),
