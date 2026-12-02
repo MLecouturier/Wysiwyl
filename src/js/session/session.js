@@ -39,6 +39,8 @@ const NON_SAVED_SYNTH_BUTTONS = [
 
 export function createSessionState({
     getMetronomeInput, isProjectionOpen, closeProjection, saveSession,
+    hasSaveableContent = () => false,
+    onDirtyChange = () => {},
 }) {
     const { getVersion } = window.__TAURI__.app;
     const { getCurrentWindow } = window.__TAURI__.window;
@@ -88,12 +90,22 @@ export function createSessionState({
         if (dirty === value) return;
         dirty = value;
         refreshTitle();
+        onDirtyChange(dirty);
     }
 
     function markDirty() {
         if (suppress || dirty) return;
         dirty = true;
         refreshTitle();
+        onDirtyChange(dirty);
+    }
+
+    // A dirty document that cannot be saved (no image, or no synth) is
+    // abandoned without prompting: the save prompt would have nothing to
+    // offer. The same predicate gates the save button and the Open
+    // confirmation in main.js.
+    function canSave() {
+        return dirty && hasSaveableContent();
     }
 
     function setPath(path) {
@@ -222,11 +234,13 @@ export function createSessionState({
     // ---- Close confirmation ----
     // Closing the main window closes the projection too: without this the
     // app would live on with a mirror whose source of events is gone. A
-    // session with unsaved changes first asks for a decision (Save /
-    // Discard / Cancel): the mirror is only destroyed once the outcome is
-    // settled, so a canceled close leaves the whole setup intact.
+    // session that can actually be saved (image + synth + unsaved changes)
+    // first asks for a decision (Save / Discard / Cancel): the mirror is
+    // only destroyed once the outcome is settled, so a canceled close
+    // leaves the whole setup intact. A dirty document with nothing worth
+    // saving is abandoned without a prompt.
     getCurrentWindow().onCloseRequested(async (event) => {
-        if (dirty && !allowClose) {
+        if (canSave() && !allowClose) {
             event.preventDefault();
             showModal();
             return;
@@ -245,6 +259,7 @@ export function createSessionState({
         refreshTitle,
         getPath: () => currentPath,
         isDirty: () => dirty,
+        canSave,
         beginRestore: () => { suppress = true; },
         endRestore: () => { suppress = false; },
         isModalOpen,
@@ -252,6 +267,19 @@ export function createSessionState({
         hideModal,
         confirmDiscard,
     };
+}
+
+// Whether a session has the minimum content a .wysiwyl file can hold: an
+// image and at least one synth. Pure, no DOM (the caller probes the UI).
+export function sessionHasContent({ hasImage, synthCount }) {
+    return !!hasImage && synthCount > 0;
+}
+
+// Whether saving makes sense right now: there is saveable content and the
+// document holds unsaved changes. Drives the save button and the discard
+// prompts (close / open another file).
+export function canSaveSession({ hasImage, synthCount, dirty }) {
+    return sessionHasContent({ hasImage, synthCount }) && !!dirty;
 }
 
 // Session file naming: the display name shown in the title bar and the

@@ -23,7 +23,7 @@ import { createTimeSignature, createLaunchQuantize } from './audio/metronome.js'
 import { createMetronome, clampBpm } from './audio/metronome.js';
 import { createMirror } from './mirror/window.js';
 import { createMirrorEffectControls } from './mirror/controls.js';
-import { createSessionState, imageNameFromFileName } from './session/session.js';
+import { createSessionState, imageNameFromFileName, sessionHasContent, canSaveSession } from './session/session.js';
 import { setSynthColors, setNoteRangeBounds, setEnabledScales, refreshScaleSelects } from './synth/model.js';
 import { synthElementById } from './synth/model.js';
 import { updateZonesLabel, updateAllSynthZonesLabels, updateNoteRangeInfo } from './synth/model.js';
@@ -655,6 +655,29 @@ new ResizeObserver(() => {
 // ---------- Session save / open ----------
 const saveSessionBtn = document.querySelector('#save-session-btn');
 
+// Number of synth cards currently in the stack (the UI's source of truth).
+const synthCount = () =>
+    document.querySelectorAll('.synth-list-body .synth-block').length;
+
+// The minimum content a session file can hold: an image and a synth.
+const hasSaveableContent = () => sessionHasContent({
+    hasImage: viewer.hasImage,
+    synthCount: synthCount(),
+});
+
+// The save button is enabled only for a saveable document that holds
+// unsaved changes. It follows the dirty flag (through the session state's
+// onDirtyChange hook) and the synth composition ('synth-list-changed'):
+// adding the first synth marks the session dirty before the card enters
+// the DOM, so the event is what enables the button at that point.
+function syncSaveSessionButton() {
+    saveSessionBtn.disabled = !canSaveSession({
+        hasImage: viewer.hasImage,
+        synthCount: synthCount(),
+        dirty: sessionState.isDirty(),
+    });
+}
+
 // Session lifecycle state (path/name, dirty flag, title, unsaved modal,
 // close confirmation): see session-state.js.
 const sessionState = createSessionState({
@@ -662,8 +685,12 @@ const sessionState = createSessionState({
     isProjectionOpen: () => mirror.isOpen(),
     closeProjection: () => mirror.destroy(),
     saveSession: () => saveCurrentSession(),
+    hasSaveableContent,
+    onDirtyChange: syncSaveSessionButton,
 });
 sessionState.refreshTitle();
+syncSaveSessionButton();
+appEvents.on('synth-list-changed', syncSaveSessionButton);
 // Modules that mutate saved state without holding the session instance
 // (zone edits, synth commands) mark the session dirty through the bus.
 appEvents.on('session-dirty', () => sessionState.markDirty());
@@ -910,7 +937,7 @@ async function openFile() {
         const picked = await invoke('pick_open_file');
         if (!picked) return; // dialog canceled
 
-        if (sessionState.isDirty()) {
+        if (sessionState.canSave()) {
             const proceed = await sessionState.confirmDiscard(
                 t('file.unsavedMessage', { name: picked.name }));
             if (!proceed) return; // the pending pick is overwritten next time
@@ -942,7 +969,12 @@ openBtn.addEventListener('click', () => openFile());
 // prompt is open (formerly they fired behind it).
 registerShortcut({
     id: 'session-save', key: 's', scope: SCOPE.GLOBAL, primary: true, alt: false,
-    run: () => saveCurrentSession(),
+    // Same gate as the button: nothing saveable (or nothing changed) means
+    // nothing to do. The unsaved-changes modal's own Save button is not
+    // affected: it goes through sessionState.saveSession directly.
+    run: () => {
+        if (!saveSessionBtn.disabled) saveCurrentSession();
+    },
 });
 registerShortcut({
     id: 'session-open', key: 'o', scope: SCOPE.GLOBAL, primary: true, alt: false,

@@ -55,8 +55,8 @@ Create any number of independent synthesizers, each reading the grid on its own 
 ### Work Sessions
 - A single **Browse** button under the viewer opens either an image or a session: an image starts a new untitled document (the previous image, adjustments, LFOs and synths are dropped); a `.wysiwyl` session restores the whole session.
 - Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, scenes, and every synth with its full configuration.
-- The session save button sits next to **Browse**. If the current document has unsaved changes, a prompt offers to save before opening another file; opening is locked during playback. Until the new session is saved, the title bar shows the original image's name.
-- Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing with unsaved changes prompts to save.
+- The session save button sits next to **Browse**. It is only active when the document holds an image, at least one synth and unsaved changes. In that case a prompt offers to save before opening another file; opening is locked during playback. A dirty document without an image or a synth has nothing to save and is discarded without a prompt (on open or close). Until the new session is saved, the title bar shows the original image's name.
+- Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing a saveable session with unsaved changes prompts to save.
 
 ### Global Configuration
 A JSON file (opened with the gear button) holds app-wide options, applied at startup; once opened it is watched and reloads live. Keys:

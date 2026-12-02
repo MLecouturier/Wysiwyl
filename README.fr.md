@@ -55,8 +55,8 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 ### Sessions de travail
 - Un seul bouton **Parcourir**, sous le viewer, ouvre indifféremment une image ou une session : une image démarre un nouveau document sans titre (l'image, les réglages, les LFO et les synthés précédents sont abandonnés) ; une session `.wysiwyl` restaure toute la session.
 - Sauvegarde/chargement d'un fichier `.wysiwyl` autoportant : image originale (base64 PNG), réglages, LFO et associations, métronome, scènes, et chaque synthé avec sa configuration complète.
-- Le bouton d'enregistrement de la session est placé à côté de **Parcourir**. Si le document courant a des modifications non enregistrées, une confirmation propose de sauvegarder avant d'ouvrir un autre fichier ; l'ouverture est verrouillée pendant la lecture. Tant que la nouvelle session n'est pas enregistrée, la barre de titre affiche le nom de l'image d'origine.
-- Format version 3 (zones en RLE) ; les fichiers plus anciens sont refusés avec un message clair. L'état de lecture n'est pas restauré. Fermer avec des modifications non enregistrées propose de sauvegarder.
+- Le bouton d'enregistrement de la session est placé à côté de **Parcourir**. Il n'est actif que si le document contient une image, au moins un synthé et des modifications non enregistrées. Dans ce cas, une confirmation propose de sauvegarder avant d'ouvrir un autre fichier ; l'ouverture est verrouillée pendant la lecture. Un document modifié sans image ou sans synthé n'a rien à sauvegarder : il est abandonné sans confirmation (à l'ouverture comme à la fermeture). Tant que la nouvelle session n'est pas enregistrée, la barre de titre affiche le nom de l'image d'origine.
+- Format version 3 (zones en RLE) ; les fichiers plus anciens sont refusés avec un message clair. L'état de lecture n'est pas restauré. Fermer une session sauvegardable avec des modifications non enregistrées propose de sauvegarder.
 
 ### Configuration globale
 Un fichier JSON (ouvert via le bouton engrenage) regroupe les options globales, appliquées au démarrage ; une fois ouvert il est surveillé et se recharge à chaud. Clés :
