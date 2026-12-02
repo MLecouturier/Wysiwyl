@@ -39,6 +39,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - **Organisation** — couleur d'identification, bascule de surlignage des zones, panneau d'infos (pixel, note, plages), renommage (double-clic), réordonnancement au glisser, copie des paramètres/zones d'un autre synthé, suppression sécurisée (double clic), enregistrement comme gabarit par défaut.
 - **Aide contextuelle** — un bouton dans le pied de page active les explications au survol de n'importe quel contrôle.
 - **Liste** — tout jouer / tout arrêter et un bouton panic (coupe toutes les notes) ; le métronome démarre et s'arrête de lui-même.
+- **Scènes** — des combinaisons ordonnées de synthés sous la pile : ajouter une scène, choisir les synthés qu'elle contient, la lancer (les synthés sélectionnés démarrent, les autres terminent le temps ou la mesure en cours puis s'arrêtent, selon la quantification du lancement), réordonner au glisser, supprimer. Une scène lancée reste surlignée jusqu'à l'arrêt de son dernier synthé ; un lancement armé utilise un surlignage ambre distinct. Son bouton devient l'arrêt/annulation quantifié. Le panneau peut être réduit depuis la flèche à gauche de son titre. Une seule scène vide est conservée. Les scènes sont enregistrées avec la session.
 
 ### Sortie MIDI
 - Le premier port disponible est connecté au démarrage ; chaque synthé peut viser son propre port (ouvert paresseusement).
@@ -53,7 +54,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 
 ### Sessions de travail
 - Un seul bouton **Parcourir**, sous le viewer, ouvre indifféremment une image ou une session : une image démarre un nouveau document sans titre (l'image, les réglages, les LFO et les synthés précédents sont abandonnés) ; une session `.wysiwyl` restaure toute la session.
-- Sauvegarde/chargement d'un fichier `.wysiwyl` autoportant : image originale (base64 PNG), réglages, LFO et associations, métronome, et chaque synthé avec sa configuration complète.
+- Sauvegarde/chargement d'un fichier `.wysiwyl` autoportant : image originale (base64 PNG), réglages, LFO et associations, métronome, scènes, et chaque synthé avec sa configuration complète.
 - Le bouton d'enregistrement de la session est placé à côté de **Parcourir**. Si le document courant a des modifications non enregistrées, une confirmation propose de sauvegarder avant d'ouvrir un autre fichier ; l'ouverture est verrouillée pendant la lecture. Tant que la nouvelle session n'est pas enregistrée, la barre de titre affiche le nom de l'image d'origine.
 - Format version 3 (zones en RLE) ; les fichiers plus anciens sont refusés avec un message clair. L'état de lecture n'est pas restauré. Fermer avec des modifications non enregistrées propose de sauvegarder.
 

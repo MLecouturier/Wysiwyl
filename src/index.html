@@ -328,6 +328,22 @@
                             <!-- Synthesizers will be dynamically added here -->
                             <div class="placeholder-text text-muted italic"></div>
                         </div>
+                        <!-- Scenes: saved combinations of synths, launched together -->
+                        <div id="scenes-panel" class="scenes-panel">
+                            <div class="scenes-header">
+                                <button id="scenes-toggle-btn" class="icon-btn scenes-toggle" type="button"
+                                        data-i18n-title="scenes.collapse" data-i18n-aria-label="scenes.collapse"
+                                        aria-controls="scenes-list" aria-expanded="true">
+                                    <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
+                                </button>
+                                <h3 class="scenes-title" data-i18n="scenes.title" data-i18n-title="scenes.title"></h3>
+                                <div class="flex-fill"></div>
+                                <button id="add-scene-btn" class="icon-btn" type="button" data-i18n-title="scenes.add" data-i18n-aria-label="scenes.add">
+                                    <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                                </button>
+                            </div>
+                            <div id="scenes-list" class="scenes-list"></div>
+                        </div>
                         <div class="footer-area" id="common-controls">
                             <div class="flex items-center gap-3">
                                 <div id="language-switcher"></div>

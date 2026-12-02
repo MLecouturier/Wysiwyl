@@ -2133,6 +2133,21 @@ fn tick_synth(
     wake: u64,
     wake_base: Option<WakeBase>,
 ) {
+    // Scene change: a synth that left the scene keeps playing until the
+    // quantization boundary (the same one a started synth waits for), then
+    // stops without playing the first step of the next beat / bar. Off
+    // stops on the next wake; Beat on the next beat; Bar on the next
+    // downbeat. Individual stops, stop-all and the kill switch never set
+    // this flag and stay immediate.
+    if synth.playback.stop_pending {
+        let (beat_in_bar, is_beat_boundary) = beat_position(tick.time_signature, wake);
+        if should_launch(tick.launch_quantize, beat_in_bar, is_beat_boundary) {
+            synth.stop_playback(midi);
+            let _ = app.emit("synth-stopped", SynthStopped { id: synth.id });
+            return;
+        }
+    }
+
     // Quantize period, in wakes: the bar rounded up to a multiple of the
     // ratio's cycle (see quantize_period_wakes). 0 when the quantize is off.
     let quantize_period = if synth.config.quantize {

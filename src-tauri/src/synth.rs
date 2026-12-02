@@ -9,6 +9,7 @@ use crate::state::{
     SynthPlaybackState, SynthState, SynthStateEvent, SynthView, Zone,
 };
 use crate::zone::normalize_zones;
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use tauri::{AppHandle, Emitter, State};
 
@@ -198,6 +199,133 @@ pub fn reset_synth_cursor(id: u32, state: State<SynthState>) -> Result<(), AppEr
     }
 }
 
+/// Arms a synthesizer for its launch gate, honoring the global launch
+/// quantization: `Off` starts immediately (on the metronome's next wake),
+/// `Beat`/`Bar` arm it until the next beat / downbeat. The first pixel is
+/// always played by the launch gate, never here. Shared by `start_synth`
+/// and the grouped scene launch so the two paths cannot diverge.
+fn arm_synth_playback(synth: &mut Synth, mode: LaunchQuantize) -> SynthPlaybackState {
+    synth.playback.start_pending = true;
+    synth.playback.playing = mode == LaunchQuantize::Off;
+    synth.playback.armed = mode != LaunchQuantize::Off;
+    // A new launch cancels a deferred scene change stop.
+    synth.playback.stop_pending = false;
+    // Clear a deferred end-of-sequence stop (a one-shot synth that
+    // finished, or a manual step to the end) so the restart plays.
+    // The cursor is preserved: playback resumes where it stopped.
+    synth.playback.end_pending = false;
+    synth.playback_state()
+}
+
+/// The actions a scene launch applies to the current stack. Computed from
+/// one immutable snapshot so the command can arm every selected synth and
+/// schedule the stop of the others under the same lock (and therefore on
+/// the same metronome wake).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SceneLaunchPlan {
+    /// Stopped selected synths to arm.
+    started: Vec<u32>,
+    /// Unselected synths to stop immediately (armed ones, or every playing
+    /// one when the quantization is Off).
+    stopped: Vec<u32>,
+    /// Unselected playing synths that finish the current beat / bar and
+    /// stop on the next launch boundary.
+    stop_pending: Vec<u32>,
+}
+
+/// Computes the scene launch actions. An armed synth that leaves the scene
+/// has not played a beat yet, so it is cancelled immediately; a playing one
+/// waits for the next launch boundary unless the quantization is Off.
+fn scene_launch_plan(
+    synths: &HashMap<u32, Synth>,
+    ids: &[u32],
+    mode: LaunchQuantize,
+) -> SceneLaunchPlan {
+    let selected: HashSet<u32> = ids.iter().copied().collect();
+    let mut ordered: Vec<&Synth> = synths.values().collect();
+    // HashMap iteration is arbitrary; sorting keeps the returned plan (and
+    // the emitted event order) deterministic for tests and diagnostics.
+    ordered.sort_by_key(|synth| synth.id);
+
+    let mut plan = SceneLaunchPlan::default();
+    for synth in ordered {
+        if selected.contains(&synth.id) {
+            if !synth.playback.start_pending && !synth.playback.playing && !synth.playback.armed {
+                plan.started.push(synth.id);
+            }
+        } else if synth.playback.start_pending {
+            // Armed but not playing: no beat is in progress to finish.
+            plan.stopped.push(synth.id);
+        } else if synth.playback.playing {
+            if mode == LaunchQuantize::Off {
+                plan.stopped.push(synth.id);
+            } else {
+                plan.stop_pending.push(synth.id);
+            }
+        }
+    }
+    plan
+}
+
+/// Result of a grouped scene launch, for the frontend's metronome bookkeeping.
+/// `stop_pending` synths are still playing: the metronome must keep running
+/// until their boundary arrives (they then emit `synth-stopped`).
+#[derive(Serialize, Debug)]
+pub struct SceneLaunchResult {
+    pub started: Vec<u32>,
+    pub stopped: Vec<u32>,
+    pub stop_pending: Vec<u32>,
+}
+
+/// Actions of the active scene's stop button: only the scene's own synths are
+/// affected (another engaged scene may still be playing).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SceneStopPlan {
+    /// Armed synths cancelled immediately, and playing ones stopped at once
+    /// when the quantization is Off.
+    stopped: Vec<u32>,
+    /// Playing synths that finish the current beat / bar before stopping.
+    stop_pending: Vec<u32>,
+}
+
+/// Computes the stop actions for a set of synths, with the same boundary rule
+/// as a scene change. An armed synth has no beat in progress and is cancelled
+/// at once.
+fn scene_stop_plan(
+    synths: &HashMap<u32, Synth>,
+    ids: &[u32],
+    mode: LaunchQuantize,
+) -> SceneStopPlan {
+    let selected: HashSet<u32> = ids.iter().copied().collect();
+    let mut ordered: Vec<&Synth> = synths.values().collect();
+    ordered.sort_by_key(|synth| synth.id);
+
+    let mut plan = SceneStopPlan::default();
+    for synth in ordered {
+        if !selected.contains(&synth.id) {
+            continue;
+        }
+        if synth.playback.start_pending || synth.playback.armed {
+            plan.stopped.push(synth.id);
+        } else if synth.playback.playing {
+            if mode == LaunchQuantize::Off {
+                plan.stopped.push(synth.id);
+            } else {
+                plan.stop_pending.push(synth.id);
+            }
+        }
+    }
+    plan
+}
+
+/// Result of stopping one scene, for the frontend's metronome bookkeeping.
+/// `stop_pending` synths are still playing until their next boundary.
+#[derive(Serialize, Debug)]
+pub struct SceneStopResult {
+    pub stopped: Vec<u32>,
+    pub stop_pending: Vec<u32>,
+}
+
 /// Starts a synthesizer, honoring the global launch quantization: `Off`
 /// plays on the metronome's next wake (immediate), while `Beat`/`Bar` arm
 /// the synth, which the metronome thread releases on the next beat / downbeat
@@ -216,16 +344,7 @@ pub fn start_synth(
     let mut synths = state.synths.lock_safe();
     match synths.get_mut(&id) {
         Some(synth) => {
-            // The first pixel waits for the launch gate: Off releases it on
-            // the next wake, Beat/Bar on the next beat / downbeat.
-            synth.playback.start_pending = true;
-            synth.playback.playing = mode == LaunchQuantize::Off;
-            synth.playback.armed = mode != LaunchQuantize::Off;
-            // Clear a deferred end-of-sequence stop (a one-shot synth that
-            // finished, or a manual step to the end) so the restart plays.
-            // The cursor is preserved: playback resumes where it stopped —
-            // use the rewind button to restart from the beginning.
-            synth.playback.end_pending = false;
+            let playback_state = arm_synth_playback(synth, mode);
             // Reassert the channel volume so the instrument matches the
             // synth's setting even if it was reconnected or reset meanwhile
             midi_state.send_channel_volume(
@@ -233,7 +352,6 @@ pub fn start_synth(
                 synth.config.channel,
                 synth.config.volume,
             );
-            let playback_state = synth.playback_state();
             let _ = app.emit(
                 "synth-state",
                 SynthStateEvent {
@@ -245,6 +363,125 @@ pub fn start_synth(
         }
         None => Err(synth_not_found(id)),
     }
+}
+
+/// Launches a scene: every selected synth starts (or keeps playing) while
+/// every other synth leaves the scene. Selected synths are armed together
+/// under one lock with one launch-quantization snapshot, so they start on
+/// the same beat / bar. Unselected playing synths keep playing until that
+/// same boundary before stopping (Off stops them immediately).
+///
+/// Unlike the individual `start_synth` / `stop_synth` commands, this is the
+/// only command that schedules a quantized stop; the kill switch, the global
+/// stop button and single-synth stops stay immediate.
+#[tauri::command]
+pub fn launch_scene(
+    ids: Vec<u32>,
+    app: AppHandle,
+    metronome: State<'_, MetronomeState>,
+    state: State<SynthState>,
+    midi_state: State<MidiState>,
+) -> Result<SceneLaunchResult, AppError> {
+    let mode = metronome.launch_quantize();
+    let mut events = Vec::new();
+    let result;
+
+    {
+        let mut synths = state.synths.lock_safe();
+        let plan = scene_launch_plan(&synths, &ids, mode);
+        let selected: HashSet<u32> = ids.iter().copied().collect();
+        let started: HashSet<u32> = plan.started.iter().copied().collect();
+        let stopped: HashSet<u32> = plan.stopped.iter().copied().collect();
+        let stop_pending: HashSet<u32> = plan.stop_pending.iter().copied().collect();
+
+        for synth in synths.values_mut() {
+            if started.contains(&synth.id) {
+                let playback_state = arm_synth_playback(synth, mode);
+                midi_state.send_channel_volume(
+                    synth.config.midi_port,
+                    synth.config.channel,
+                    synth.config.volume,
+                );
+                events.push((synth.id, playback_state));
+            } else if stopped.contains(&synth.id) {
+                synth.stop_playback(&midi_state);
+                events.push((synth.id, SynthPlaybackState::Stopped));
+            } else if stop_pending.contains(&synth.id) {
+                synth.playback.stop_pending = true;
+            } else if selected.contains(&synth.id) {
+                // A synth that stays in the scene cancels a stop scheduled
+                // by an earlier scene change.
+                synth.playback.stop_pending = false;
+            }
+        }
+
+        result = SceneLaunchResult {
+            started: plan.started,
+            stopped: plan.stopped,
+            stop_pending: plan.stop_pending,
+        };
+    }
+
+    for (id, playback_state) in events {
+        let _ = app.emit(
+            "synth-state",
+            SynthStateEvent {
+                id,
+                state: playback_state,
+            },
+        );
+    }
+    Ok(result)
+}
+
+/// Stops the synths of one scene only, for the active scene's stop button.
+/// The other synths (including those of another engaged scene) are left
+/// untouched. Like a scene change, armed synths cancel at once and playing
+/// ones finish the current beat / bar before stopping (Off stops them
+/// immediately). The individual `stop_synth` command remains immediate.
+#[tauri::command]
+pub fn stop_scene(
+    ids: Vec<u32>,
+    app: AppHandle,
+    metronome: State<'_, MetronomeState>,
+    state: State<SynthState>,
+    midi_state: State<MidiState>,
+) -> Result<SceneStopResult, AppError> {
+    let mode = metronome.launch_quantize();
+    let mut events = Vec::new();
+    let result;
+
+    {
+        let mut synths = state.synths.lock_safe();
+        let plan = scene_stop_plan(&synths, &ids, mode);
+        let stopped: HashSet<u32> = plan.stopped.iter().copied().collect();
+        let stop_pending: HashSet<u32> = plan.stop_pending.iter().copied().collect();
+
+        for synth in synths.values_mut() {
+            if stopped.contains(&synth.id) {
+                synth.stop_playback(&midi_state);
+                events.push((synth.id, SynthPlaybackState::Stopped));
+            } else if stop_pending.contains(&synth.id) {
+                synth.playback.stop_pending = true;
+            }
+        }
+
+        result = SceneStopResult {
+            stopped: plan.stopped,
+            stop_pending: plan.stop_pending,
+        };
+    }
+
+    for (id, playback_state) in events {
+        let _ = app.emit(
+            "synth-state",
+            SynthStateEvent {
+                id,
+                state: playback_state,
+            },
+        );
+    }
+    Ok(result)
 }
 
 /// Stops a synthesizer immediately, cancelling an armed launch too, and
@@ -1247,6 +1484,107 @@ mod tests {
         // Nothing was mutated
         assert_eq!(synths.len(), 3);
         assert_eq!(next_id, 4);
+    }
+
+    fn playing_synth(id: u32) -> Synth {
+        let mut synth = Synth::new(id);
+        synth.playback.playing = true;
+        synth
+    }
+
+    fn armed_synth(id: u32) -> Synth {
+        let mut synth = Synth::new(id);
+        synth.playback.start_pending = true;
+        synth.playback.armed = true;
+        synth
+    }
+
+    #[test]
+    fn scene_launch_plan_arms_selected_and_quantizes_unselected_stops() {
+        let mut synths = state_with_ids(&[1, 2, 3, 4]);
+        synths.insert(2, playing_synth(2)); // selected and already playing
+        synths.insert(3, playing_synth(3)); // unselected, playing
+        synths.insert(4, armed_synth(4)); // unselected, not playing yet
+
+        let plan = scene_launch_plan(&synths, &[1, 2], LaunchQuantize::Beat);
+        assert_eq!(plan.started, vec![1]);
+        assert_eq!(plan.stopped, vec![4]);
+        assert_eq!(plan.stop_pending, vec![3]);
+
+        // Beat/Bar defer the playing synth's stop; the armed one is
+        // cancelled immediately because it has no beat in progress.
+        let plan = scene_launch_plan(&synths, &[1, 2], LaunchQuantize::Bar);
+        assert_eq!(plan.stopped, vec![4]);
+        assert_eq!(plan.stop_pending, vec![3]);
+    }
+
+    #[test]
+    fn scene_launch_plan_off_stops_unselected_immediately() {
+        let mut synths = state_with_ids(&[1, 2, 3]);
+        synths.insert(2, playing_synth(2));
+        synths.insert(3, playing_synth(3));
+
+        let plan = scene_launch_plan(&synths, &[1], LaunchQuantize::Off);
+        assert_eq!(plan.started, vec![1]);
+        assert_eq!(plan.stopped, vec![2, 3]);
+        assert!(plan.stop_pending.is_empty());
+    }
+
+    #[test]
+    fn scene_launch_plan_empty_scene_starts_nobody() {
+        let mut synths = state_with_ids(&[1, 2]);
+        synths.insert(1, playing_synth(1));
+        synths.insert(2, playing_synth(2));
+
+        let plan = scene_launch_plan(&synths, &[], LaunchQuantize::Beat);
+        assert!(plan.started.is_empty());
+        assert!(plan.stopped.is_empty());
+        assert_eq!(plan.stop_pending, vec![1, 2]);
+    }
+
+    #[test]
+    fn scene_stop_plan_quantizes_playing_synths_and_cancels_armed_ones() {
+        let mut synths = state_with_ids(&[1, 2, 3, 4]);
+        synths.insert(1, playing_synth(1)); // scene member
+        synths.insert(2, armed_synth(2)); // scene member
+        synths.insert(3, playing_synth(3)); // outside the scene
+                                            // 4 is a stopped scene member
+
+        let plan = scene_stop_plan(&synths, &[1, 2, 4], LaunchQuantize::Beat);
+        assert_eq!(plan.stop_pending, vec![1]);
+        assert_eq!(plan.stopped, vec![2]);
+
+        // Off stops the playing member immediately too.
+        let plan = scene_stop_plan(&synths, &[1, 2, 4], LaunchQuantize::Off);
+        assert_eq!(plan.stopped, vec![1, 2]);
+        assert!(plan.stop_pending.is_empty());
+    }
+
+    #[test]
+    fn arm_synth_playback_uses_the_mode_and_cancels_a_pending_stop() {
+        let mut synth = Synth::new(1);
+        synth.playback.stop_pending = true;
+
+        assert_eq!(
+            arm_synth_playback(&mut synth, LaunchQuantize::Beat),
+            SynthPlaybackState::Armed
+        );
+        assert!(synth.playback.start_pending);
+        assert!(synth.playback.armed);
+        assert!(!synth.playback.playing);
+        assert!(!synth.playback.stop_pending);
+
+        synth.playback.playing = true;
+        synth.playback.armed = false;
+        assert_eq!(
+            arm_synth_playback(&mut synth, LaunchQuantize::Off),
+            SynthPlaybackState::Playing
+        );
+        assert!(synth.playback.start_pending);
+        assert!(synth.playback.playing);
+        assert!(!synth.playback.armed);
+        assert!(!synth.playback.end_pending);
+        assert!(!synth.playback.stop_pending);
     }
 
     #[test]

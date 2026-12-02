@@ -312,3 +312,210 @@
         transition: width $transition-fast;
     }
 }
+
+// ==========================================================================
+// Scenes panel (under the synth list)
+// ==========================================================================
+// One compact row per scene: drag handle, Play, one toggle per synth and
+// Delete. The toggles carry the synth's identification color through
+// --scene-synth-color; their label is the synth's stable display number.
+.scenes-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    gap: .375rem;
+    min-height: 0;
+    padding: .5rem 1rem;
+    border-top: 1px solid $color-border;
+    background-color: $color-bg-medium;
+}
+
+.scenes-header {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+// Collapsed panel: only the header (toggle, title, add) remains, freeing the
+// vertical space for the synth cards.
+.scenes-panel.collapsed .scenes-list { display: none; }
+
+.scenes-toggle { flex: 0 0 auto; }
+
+.scenes-title {
+    line-height: 1.1;
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .03em;
+    color: $color-text-muted;
+    white-space: nowrap;
+}
+
+.scenes-list {
+    @extend %no-scrollbar;
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    // Five scene rows max: one row is 1.75rem (the tallest control) plus
+    // .4rem of vertical padding and 2px of borders, with .25rem between rows.
+    // Beyond that the list scrolls, without showing a scrollbar.
+    max-height: calc(5 * 2.275rem + 4 * .25rem);
+    overflow-y: auto;
+
+    // No scene: the panel stays as the title + add button only.
+    &:empty { display: none; }
+}
+
+.scene-row {
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+    padding: .2rem .3rem;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    background-color: $color-bg-light;
+    user-select: none;
+
+    &.empty { border-style: dashed; }
+
+    // Active scene: the playback currently matches this combination. Red
+    // while it plays (stop affordance), amber while its launch is armed, like
+    // the synth play buttons.
+    &.playing {
+        border-color: $color-stop;
+        background-color: rgba($color-stop, .12);
+    }
+
+    &.armed {
+        border-color: $color-selective;
+        background-color: rgba($color-selective, .12);
+    }
+
+    &.dragging {
+        position: relative;
+        z-index: 10;
+        box-shadow: $shadow-drag;
+
+        .scene-drag-handle { cursor: grabbing; }
+    }
+}
+
+.scene-drag-handle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 1.1rem;
+    height: 1.75rem;
+    padding: 0;
+    border: none;
+    background: none;
+    color: $color-text-muted;
+    cursor: grab;
+    touch-action: none;
+
+    .material-symbols-outlined { font-size: 1.05rem; }
+    &:hover { color: $color-text-primary; }
+}
+
+// Play is the green launch affordance. While the scene plays it becomes the
+// red stop button (pause icon); while its launch is armed it turns amber and
+// pulses on the beat, exactly like the synth play buttons.
+.scene-play {
+    flex: 0 0 auto;
+    border-color: $color-accent-alt;
+    background-color: $color-accent-alt;
+    color: #fff;
+
+    &:hover {
+        border-color: $color-accent-alt-hover;
+        background-color: $color-accent-alt-hover;
+        color: #fff;
+    }
+
+    &.active {
+        border-color: $color-stop;
+        background-color: $color-stop;
+        color: #fff;
+
+        &:hover {
+            border-color: $color-stop-hover;
+            background-color: $color-stop-hover;
+        }
+    }
+
+    &.armed {
+        border-color: $color-selective;
+        background-color: $color-selective;
+        color: #fff;
+
+        &:hover {
+            border-color: $color-selective-hover;
+            background-color: $color-selective-hover;
+        }
+
+        &.pulse {
+            background-color: #fff;
+            color: $color-selective;
+        }
+    }
+}
+
+.scene-synths {
+    @extend %no-scrollbar;
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    gap: .2rem;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.scene-synth-toggle {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: .2rem;
+    height: 1.35rem;
+    padding: 0 .3rem;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    background: none;
+    color: $color-text-muted;
+    font-size: .65rem;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: color $transition-fast, border-color $transition-fast;
+
+    &:hover {
+        border-color: $color-text-muted;
+        color: $color-text-primary;
+    }
+
+    &.active {
+        border-color: var(--scene-synth-color, #{$color-accent});
+        color: $color-text-primary;
+
+        .scene-synth-dot { opacity: 1; }
+    }
+}
+
+.scene-synth-dot {
+    width: .45rem;
+    height: .45rem;
+    border-radius: 50%;
+    background-color: var(--scene-synth-color, #{$color-text-muted});
+    opacity: .35;
+}
+
+.scene-no-synths { font-size: .65rem; }
+
+.scene-remove {
+    flex: 0 0 auto;
+
+    &:hover {
+        border-color: $color-stop;
+        color: $color-stop;
+    }
+}

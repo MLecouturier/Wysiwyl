@@ -273,10 +273,11 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
     }
 
     // A flash of every armed synth's play button, on the beat: the blinking
-    // follows the real beat, not a free-running CSS animation.
+    // follows the real beat, not a free-running CSS animation. Armed scene
+    // buttons pulse the same way.
     function pulseArmedSynths() {
         document
-            .querySelectorAll('.synth-play.armed, .synth-tab-play.armed')
+            .querySelectorAll('.synth-play.armed, .synth-tab-play.armed, .scene-play.armed')
             .forEach(btn => {
                 btn.classList.add('pulse');
                 setTimeout(() => btn.classList.remove('pulse'), 120);

@@ -100,6 +100,21 @@
     "launchBeat": "Start on the next beat",
     "launchBar": "Start on the next bar"
   },
+  "scenes": {
+    "title": "Scenes",
+    "add": "Add a scene",
+    "collapse": "Collapse the Scenes panel",
+    "expand": "Expand the Scenes panel",
+    "noSynths": "No synth",
+    "label": "Scene {number}",
+    "play": "Play scene {number}",
+    "stop": "Stop scene {number}",
+    "cancel": "Cancel the launch of scene {number}",
+    "remove": "Delete scene {number}",
+    "dragHandle": "Reorder scene {number}",
+    "includeSynth": "Include {name} in scene {number}",
+    "excludeSynth": "Exclude {name} from scene {number}"
+  },
   "config": {
     "openFile": "Open the configuration file (applies on restart)",
     "showShortcuts": "Keyboard shortcuts"

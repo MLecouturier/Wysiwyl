@@ -77,6 +77,10 @@ pub struct SessionUi {
     #[serde(default)]
     pub lfo_assignments: Vec<LfoAssignment>,
     pub synth_colors: Vec<SynthUiEntry>,
+    /// Saved scenes, in display order (see SceneEntry). Absent when the
+    /// frontend state predates the feature: no scenes.
+    #[serde(default)]
+    pub scenes: Vec<SceneEntry>,
 }
 
 /// One image-modulation LFO as saved in a session: on/off state, waveform
@@ -118,6 +122,39 @@ fn default_lfo_freq() -> f64 {
 pub struct SynthUiEntry {
     pub id: u32,
     pub color: String,
+}
+
+/// One scene as saved by the frontend: the ids of the synths it contains.
+/// The scene order is the vector order. Ids are stack positions and may be
+/// renumbered by the frontend on load, exactly like the other id-keyed
+/// session state; invalid references are dropped on both sides.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct SceneEntry {
+    #[serde(default)]
+    pub synth_ids: Vec<u32>,
+}
+
+impl SceneEntry {
+    fn sanitized(&self, valid_ids: &HashSet<u32>) -> Self {
+        let mut seen = HashSet::new();
+        Self {
+            synth_ids: self
+                .synth_ids
+                .iter()
+                .copied()
+                .filter(|id| valid_ids.contains(id) && seen.insert(*id))
+                .collect(),
+        }
+    }
+}
+
+/// Keeps only live synth ids in each scene, dropping duplicates and keeping
+/// the scene vector order.
+fn sanitize_scenes(scenes: &[SceneEntry], valid_ids: &HashSet<u32>) -> Vec<SceneEntry> {
+    scenes
+        .iter()
+        .map(|scene| scene.sanitized(valid_ids))
+        .collect()
 }
 
 /// Zone display mode of the projection mirror when the session (or the
@@ -262,6 +299,10 @@ pub struct SessionFile {
     pub image: SessionImage,
     pub image_settings: SessionImageSettings,
     pub synths: Vec<SessionSynth>,
+    /// Saved scenes in display order. Absent in sessions saved before the
+    /// feature: empty, without a format version bump.
+    #[serde(default)]
+    pub scenes: Vec<SceneEntry>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -284,6 +325,8 @@ pub struct LoadedSession {
     pub orig_height: u32,
     pub image_settings: SessionImageSettings,
     pub synths: Vec<SessionSynth>,
+    /// Saved scenes in display order, sanitized to the restored synth ids.
+    pub scenes: Vec<SceneEntry>,
 }
 
 /// Session files the user picked through a native dialog during this run
@@ -469,6 +512,12 @@ fn save_session_blocking(
     };
     drop(buffer);
 
+    // Only keep scene memberships that resolve to a saved synth. The
+    // frontend also prunes, but a hand-crafted IPC payload must not persist
+    // dangling ids.
+    let valid_synth_ids: HashSet<u32> = synths.iter().map(|synth| synth.id).collect();
+    let scenes = sanitize_scenes(&ui.scenes, &valid_synth_ids);
+
     let file = SessionFile {
         version: SESSION_VERSION,
         bpm: ui.bpm.clamp(20, 300),
@@ -497,6 +546,7 @@ fn save_session_blocking(
             lfo_assignments: ui.lfo_assignments,
         },
         synths,
+        scenes,
     };
 
     let json = serde_json::to_string_pretty(&file)
@@ -545,6 +595,11 @@ pub(crate) fn load_session_from_path(
     let mut file: SessionFile = serde_json::from_value(raw)
         .map_err(|e| err("session_parse_error").with_param("details", e))?;
     let restored = validate_session(&file)?;
+    // Scenes may only reference synths restored by this session. Sanitize
+    // before the frontend rebuilds its ids (legacy gaps are renumbered
+    // afterwards; the sanitized ids still describe the same synths).
+    let valid_synth_ids: HashSet<u32> = file.synths.iter().map(|entry| entry.id).collect();
+    let scenes = sanitize_scenes(&file.scenes, &valid_synth_ids);
     // Apply the session's launch quantization (older files default to
     // Beat) before any synth can be started again.
     app.state::<MetronomeState>()
@@ -646,6 +701,7 @@ pub(crate) fn load_session_from_path(
         orig_height,
         image_settings: file.image_settings,
         synths: synths_view,
+        scenes,
     })
 }
 
@@ -672,6 +728,37 @@ mod tests {
         }"##;
         let file: SessionFile = serde_json::from_str(json).unwrap();
         assert_eq!(file.launch_quantize, LaunchQuantize::Beat);
+        assert!(file.scenes.is_empty());
+    }
+
+    /// Scenes keep their order and drop unknown ids / duplicates on load.
+    #[test]
+    fn session_scenes_are_sanitized_and_keep_their_order() {
+        let scenes = vec![
+            SceneEntry {
+                synth_ids: vec![2, 1, 2, 99],
+            },
+            SceneEntry { synth_ids: vec![] },
+            SceneEntry { synth_ids: vec![1] },
+        ];
+        let valid = HashSet::from([1, 2]);
+        let sanitized = sanitize_scenes(&scenes, &valid);
+        assert_eq!(
+            sanitized,
+            vec![
+                SceneEntry {
+                    synth_ids: vec![2, 1]
+                },
+                SceneEntry { synth_ids: vec![] },
+                SceneEntry { synth_ids: vec![1] },
+            ]
+        );
+
+        // The SceneEntry field name is the frontend contract.
+        let json = serde_json::to_string(&sanitized).unwrap();
+        assert!(json.contains("\"synth_ids\""));
+        let restored: Vec<SceneEntry> = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, sanitized);
     }
 
     /// The launch quantization round-trips through a session file.
@@ -945,6 +1032,7 @@ mod tests {
             )
             .unwrap(),
             synths,
+            scenes: Vec::new(),
         }
     }
 

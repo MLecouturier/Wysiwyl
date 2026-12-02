@@ -491,6 +491,7 @@ impl Synth {
         self.playback.end_pending = false;
         self.playback.tempo_accumulator = 0.0;
         self.playback.start_pending = false;
+        self.playback.stop_pending = false;
         self.release_notes(midi);
     }
 
@@ -711,6 +712,7 @@ pub struct Playback {
     pub note_generation: u32, // bumped on each articulation (stale Note Off guard)
     pub cached_sequence: Option<CachedSequence>, // derived pixel sequence cache
     pub start_pending: bool, // first step not played yet (launch pending; see `should_launch`)
+    pub stop_pending: bool, // leaving a scene: stop at the next launch boundary
     pub upcoming_seq: u64,  // monotonic counter of the `synth-pixel-upcoming` announcements
 }
 
@@ -735,6 +737,7 @@ impl Default for Playback {
             note_generation: 0,
             cached_sequence: None,
             start_pending: false,
+            stop_pending: false,
             upcoming_seq: 0,
         }
     }
@@ -879,6 +882,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(in_range.to_synth(1).config.tempo_ratio, 0.75);
+    }
+
+    #[test]
+    fn stop_playback_cancels_a_deferred_scene_stop() {
+        let mut synth = Synth::new(1);
+        synth.playback.playing = true;
+        synth.playback.start_pending = true;
+        synth.playback.stop_pending = true;
+        synth.stop_playback(&MidiState::default());
+        assert!(!synth.playback.playing);
+        assert!(!synth.playback.start_pending);
+        assert!(!synth.playback.stop_pending);
     }
 
     #[test]

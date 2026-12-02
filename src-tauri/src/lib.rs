@@ -103,6 +103,8 @@ pub fn run() {
             synth::remove_synth,
             synth::set_synth_order,
             synth::start_synth,
+            synth::launch_scene,
+            synth::stop_scene,
             synth::stop_synth,
             synth::panic_all,
             synth::clear_synths,

@@ -39,6 +39,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Organisation** — color tag, zone-highlight toggle, info panel (pixel, note, ranges), rename (double-click), reorder by drag, copy parameters/zones from another synth, safe removal (click twice), save as default template.
 - **Contextual help** — a footer button enables hover explanations on any control.
 - **List** — play all / stop all and a panic button (cuts every sounding note); the metronome starts and stops on its own.
+- **Scenes** — save ordered combinations of synths under the stack: add a scene, toggle the synths it includes, play it (selected synths start, the others finish the current beat or bar then stop, following the launch quantization), drag to reorder, delete. A launched scene stays highlighted until its last synth stops; an armed launch uses a distinct amber highlight. Its button becomes the quantized stop/cancel control. The panel can be collapsed from the arrow left of its title. Only one empty scene is kept. Scenes are saved with the session.
 
 ### MIDI Output
 - The first available port is connected at startup; each synth can target its own port (opened lazily).
@@ -53,7 +54,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 
 ### Work Sessions
 - A single **Browse** button under the viewer opens either an image or a session: an image starts a new untitled document (the previous image, adjustments, LFOs and synths are dropped); a `.wysiwyl` session restores the whole session.
-- Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, and every synth with its full configuration.
+- Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, scenes, and every synth with its full configuration.
 - The session save button sits next to **Browse**. If the current document has unsaved changes, a prompt offers to save before opening another file; opening is locked during playback. Until the new session is saved, the title bar shows the original image's name.
 - Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing with unsaved changes prompts to save.
 

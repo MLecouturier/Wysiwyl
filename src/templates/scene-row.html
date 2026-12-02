@@ -1,0 +1,22 @@
+<!--
+    One scene row (under the synth list): drag handle + Play button + one
+    toggle per synth + Delete button. The toggles are built by
+    js/synth/scenes.js from the current synth stack; the numbered labels
+    and accessibility texts are set there too because they depend on the
+    scene index.
+
+    The class names are the contract with js/synth/scenes.js and the SCSS —
+    renaming any of them breaks the panel.
+-->
+<div class="scene-row" role="group">
+    <button class="scene-drag-handle" type="button" tabindex="-1">
+        <span class="material-symbols-outlined" aria-hidden="true">drag_indicator</span>
+    </button>
+    <button class="scene-play icon-btn" type="button">
+        <span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>
+    </button>
+    <div class="scene-synths"></div>
+    <button class="scene-remove icon-btn" type="button">
+        <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+    </button>
+</div>

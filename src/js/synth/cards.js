@@ -1614,6 +1614,10 @@ export async function renumberSynthIds() {
         renameLfoTarget(lfoSynthVolumeKey(oldId), lfoSynthVolumeKey(newId));
     });
 
+    // Scene memberships follow the same renumbering (old id -> new
+    // position). The scenes module re-keys its id lists from this order.
+    appEvents.emit('synth-ids-renumbered', { order });
+
     // Ids changed: any stored history would target stale ids, so start over
     resetHistory();
 

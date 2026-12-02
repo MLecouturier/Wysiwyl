@@ -53,6 +53,7 @@ import {
     refreshAccentGrids, refreshMidiPortSelects,
 } from './synth/cards.js';
 import { initSynthMenu } from './synth/menu.js';
+import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
 import './core/shortcuts-dialog.js';
 import { initUpdater } from './core/updater.js';
 import {
@@ -702,6 +703,7 @@ function buildSessionUi() {
             id: Number(el.dataset.synthId),
             color: synthColors.get(Number(el.dataset.synthId)),
         })),
+        ...getScenesSession(),
     };
 }
 
@@ -736,6 +738,7 @@ function teardownSynthUi() {
     synthTabs.querySelectorAll('.synth-tab').forEach(el => el.remove());
     clearSynthRegistry();
     clearActiveSynth();
+    resetScenes();
     placeholder.classList.remove('hidden');
     cancelZonePicking();
     syncPlayAllButton();
@@ -834,6 +837,12 @@ async function applyLoadedSession(session) {
                 }
                 updateZonesLabel(s.id);
             }
+        }
+        // Scenes reference the restored synth ids: restore them now, before
+        // the renumbering below, so its re-keying event follows the same
+        // old-id → new-id mapping as the rest of the synth registry.
+        restoreScenes(session.scenes ?? []);
+        if (session.synths.length > 0) {
             // New zones must never collide with the restored creation orders
             seedZoneOrder(Array.from(synthHighlights.values())
                 .flatMap(hi => hi.zones.concat(hi.muteZones)));
@@ -1112,6 +1121,15 @@ configureSynthCards({
     stopMetronomeIfIdle: metronome.stopIfIdle,
     updateImageControlsLockState,
     initSynthMenu,
+});
+
+// Scene panel: it uses the same metronome and image-lock hooks as the synth
+// cards. Its grouped launch command arms every selected synth in one backend
+// lock and schedules the quantized stop of the others.
+initScenes({
+    ensureMetronomeStarted: metronome.ensureStarted,
+    stopMetronomeIfIdle: metronome.stopIfIdle,
+    updateImageControlsLockState,
 });
 
 // Mouse-wheel / trackpad stepper for hovered numeric inputs (BPM,

@@ -100,6 +100,21 @@
     "launchBeat": "Démarrer au prochain temps",
     "launchBar": "Démarrer à la prochaine mesure"
   },
+  "scenes": {
+    "title": "Scènes",
+    "add": "Ajouter une scène",
+    "collapse": "Réduire le panneau Scènes",
+    "expand": "Étendre le panneau Scènes",
+    "noSynths": "Aucun synthé",
+    "label": "Scène {number}",
+    "play": "Lancer la scène {number}",
+    "stop": "Arrêter la scène {number}",
+    "cancel": "Annuler le lancement de la scène {number}",
+    "remove": "Supprimer la scène {number}",
+    "dragHandle": "Réordonner la scène {number}",
+    "includeSynth": "Inclure {name} dans la scène {number}",
+    "excludeSynth": "Retirer {name} de la scène {number}"
+  },
   "config": {
     "openFile": "Ouvrir le fichier de configuration (au redémarrage)",
     "showShortcuts": "Raccourcis clavier"
