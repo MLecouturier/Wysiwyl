@@ -15,8 +15,9 @@ import { setSynthControlsLocked, syncPlayAllButton, cancelTransientTools } from 
 import { setSynthPlaying, synthDisplayName, synthElementById } from './model.js';
 import {
     addScene, dedupeEmptyScenes, isEmptyScene, pruneScenes, rekeyScenes,
-    removeScene, sceneEngagedPhase, sceneLaunchPlan, sceneSynthIdsFromPlayback,
-    scenesFromSession, scenesToSession, toggleSceneSynth,
+    removeScene, sceneEngagedPhase, sceneExclusiveIds, sceneLaunchPlan,
+    sceneSynthIdsFromPlayback, scenesFromSession, scenesToSession,
+    toggleSceneSynth,
 } from './scenes-model.js';
 
 // Deferred so importing this module does not touch the Tauri globals.
@@ -138,24 +139,51 @@ function createSceneToggle(scene, sceneIndex, synth) {
     return btn;
 }
 
+function sceneByUid(uid) {
+    return scenes.find(scene => scene.uid === uid);
+}
+
+// Ids a scene still owns after the scenes launched later. Shared synths are
+// removed from older scenes: they keep playing, but for the newer scene.
+function exclusiveIdsFor(uid) {
+    const order = [...engagedScenes.keys()];
+    const index = order.indexOf(uid);
+    if (index < 0) return [];
+    const scene = sceneByUid(uid);
+    if (!scene) return [];
+    const laterScenes = order.slice(index + 1)
+        .map(sceneByUid)
+        .filter(Boolean);
+    return sceneExclusiveIds(scene, laterScenes);
+}
+
 // Reflects the scene's playback state on its row and Play/Stop button, like
 // the synth play buttons: red pause while the scene plays, amber while its
 // launch is armed, green play when idle. A launched scene stays highlighted
-// until none of its synths is active anymore (the scene is really cut).
+// until its own (non-shared) synths are really stopped; once every remaining
+// synth belongs to a newer scene it is immediately superseded.
 function applySceneState(row, scene, synths) {
     let state = 'idle';
     const info = engagedScenes.get(scene.uid);
     if (info) {
-        const phase = sceneEngagedPhase(scene, synths);
-        if (phase !== 'idle') {
-            info.seenActive = true;
-            state = phase;
-        } else if (!info.seenActive && !isEmptyScene(scene)) {
-            // The launch is still in flight: its synth-state events have not
-            // reached the cards yet. Keep the armed highlight until they do.
-            state = 'armed';
-        } else {
+        const exclusiveIds = exclusiveIdsFor(scene.uid);
+        if (exclusiveIds.length === 0) {
+            // Fully superseded: the remaining active synths are played by a
+            // newer scene, so this one is no longer the current combination.
             engagedScenes.delete(scene.uid);
+        } else {
+            const phase = sceneEngagedPhase(scene, synths, exclusiveIds);
+            if (phase !== 'idle') {
+                info.seenActive = true;
+                state = phase;
+            } else if (!info.seenActive) {
+                // The launch is still in flight: its synth-state events have
+                // not reached the cards yet. Keep the armed highlight until
+                // they do.
+                state = 'armed';
+            } else {
+                engagedScenes.delete(scene.uid);
+            }
         }
     }
 
@@ -357,13 +385,19 @@ async function launchScene(scene) {
     // `started` covers the armed synths before their `synth-state` events
     // reach the cards: the row immediately shows the armed highlight.
     if (started === 0 && !anyActive) return;
+    // Re-insert so this scene becomes the latest engaged one: scenes
+    // launched after it will supersede its shared synths.
+    engagedScenes.delete(scene.uid);
     engagedScenes.set(scene.uid, { seenActive: anyActive });
     refreshSceneStates();
 }
 
 async function stopScene(scene) {
     const liveIds = new Set(liveSynthIds());
-    const ids = scene.synthIds.filter(id => liveIds.has(id));
+    // A superseded scene stops only its exclusive synths: shared synths now
+    // belong to the newer scene and must keep playing. The latest scene owns
+    // its full selection.
+    const ids = exclusiveIdsFor(scene.uid).filter(id => liveIds.has(id));
     if (ids.length === 0) {
         engagedScenes.delete(scene.uid);
         refreshSceneStates();

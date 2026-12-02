@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import {
     addScene, createScene, dedupeEmptyScenes, isEmptyScene, moveScene,
     normalizeSceneSynthIds, pruneScenes, rekeyScenes, removeScene,
-    sceneEngagedPhase, sceneLaunchPlan, sceneSynthIdsFromPlayback,
-    scenesFromSession, scenesToSession, toggleSceneSynth,
+    sceneEngagedPhase, sceneExclusiveIds, sceneLaunchPlan,
+    sceneSynthIdsFromPlayback, scenesFromSession, scenesToSession,
+    toggleSceneSynth,
 } from '../src/js/synth/scenes-model.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -180,6 +181,32 @@ test('an engaged scene stays active until all its synths stop', () => {
     assert.equal(sceneEngagedPhase(createScene([], [1, 2]), [
         entry(1, 'playing'), entry(2, 'stopped'),
     ]), 'idle');
+});
+
+test('a newer scene supersedes the shared synths of the previous one', () => {
+    const sceneA = createScene([1, 2], [1, 2, 3]);
+    const sceneB = createScene([1, 3], [1, 2, 3]);
+    // The shared synth 1 belongs to B now: A only owns 2.
+    assert.deepEqual(sceneExclusiveIds(sceneA, [sceneB]), [2]);
+    // A is not active anymore once its exclusive synth 2 stops, even though
+    // the shared synth 1 keeps playing for B.
+    assert.equal(sceneEngagedPhase(sceneA, [
+        { id: 1, playbackState: 'playing' },
+        { id: 2, playbackState: 'stopped' },
+        { id: 3, playbackState: 'playing' },
+    ], sceneExclusiveIds(sceneA, [sceneB])), 'idle');
+    assert.equal(sceneEngagedPhase(sceneA, [
+        { id: 1, playbackState: 'playing' },
+        { id: 2, playbackState: 'playing' },
+        { id: 3, playbackState: 'playing' },
+    ], sceneExclusiveIds(sceneA, [sceneB])), 'playing');
+
+    // If every synth of A is shared with later scenes, A is fully superseded.
+    const overlapping = createScene([1], [1, 2, 3]);
+    assert.deepEqual(sceneExclusiveIds(overlapping, [sceneB]), []);
+    const chained = createScene([1, 2], [1, 2, 3]);
+    const sceneC = createScene([2], [1, 2, 3]);
+    assert.deepEqual(sceneExclusiveIds(chained, [sceneB, sceneC]), []);
 });
 
 test('every supported locale has the same scene labels', () => {

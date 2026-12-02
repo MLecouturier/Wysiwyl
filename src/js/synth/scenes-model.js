@@ -149,15 +149,27 @@ export function sceneLaunchPlan(scene, liveIds) {
     };
 }
 
-// Phase of a scene that has been engaged (launched) and is still sounding:
-// - `playing`: at least one of its synths is playing, none is armed;
-// - `armed`: no synth of the scene plays yet, but at least one waits for its
-//   launch boundary;
-// - `idle`: none of its synths is active — the scene is really cut.
-// A scene can stay engaged even if one of its synths stopped: the caller keeps
-// the highlight until this returns `idle`.
-export function sceneEngagedPhase(scene, entries) {
-    const selected = new Set(scene?.synthIds || []);
+// Ids a scene still owns after later scenes were launched: its members
+// minus the members of every engaged scene launched after it. An empty result
+// means the scene is fully superseded (a shared synth continuing for a newer
+// scene must not keep it active).
+export function sceneExclusiveIds(scene, laterScenes) {
+    const ids = new Set(scene?.synthIds || []);
+    for (const later of laterScenes) {
+        for (const id of later?.synthIds || []) ids.delete(id);
+    }
+    return [...ids];
+}
+
+// Phase of an engaged scene from the ids it still owns (its exclusive ids,
+// see sceneExclusiveIds):
+// - `playing`: at least one owned synth plays, none is armed;
+// - `armed`: an owned synth waits for its launch boundary;
+// - `idle`: none of its owned synths is active — the scene is really cut.
+// `ownedIds` defaults to the full scene for callers that do not need the
+// superseded-scene distinction.
+export function sceneEngagedPhase(scene, entries, ownedIds = null) {
+    const selected = new Set(ownedIds ?? scene?.synthIds ?? []);
     if (selected.size === 0) return 'idle';
     const stateOf = entry => entry.playbackState
         || (entry.playing ? 'playing' : 'stopped');
