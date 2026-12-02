@@ -18,9 +18,10 @@ jobs:
     outputs:
       release_id: ${{ steps.create-release.outputs.result }}
     steps:
+      # v9 runs on Node 24; v7 still declares the (removed) Node 20 runtime.
       - name: Create (or reuse) the draft release
         id: create-release
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           TAG: ${{ github.ref_name }}
         with:
@@ -61,17 +62,19 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
+      # Node 26 is pinned instead of `lts/*`: same runtime as local dev and no
+      # surprise the day the next LTS line lands.
       - name: Install Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: '26'
 
       - name: Install npm dependencies
         run: npm install
@@ -81,7 +84,7 @@ jobs:
       # `tagName` is still passed so `latest.json` points to
       # releases/download/<tag>/… (and not releases/latest/…, which is broken
       # for pre-releases).
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the updater artifacts (the app's own minisign key, unrelated

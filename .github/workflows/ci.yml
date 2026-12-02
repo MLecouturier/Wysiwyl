@@ -20,17 +20,28 @@ on:
       - 'package.json'
       - '.github/workflows/**'
 
+# The CI only reads the repository: no need for the default write token.
+permissions:
+  contents: read
+
+# A new push on the same branch cancels the previous, outdated run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   frontend:
     name: 'Frontend tests'
     runs-on: 'ubuntu-latest'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
+      # Node 26 is pinned instead of `lts/*`: same runtime as local dev and no
+      # surprise the day the next LTS line lands.
       - name: Install Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: '26'
 
       # The tests import only local ES modules and Node built-ins: no
       # npm install is needed (the frontend stays bundler-free).
@@ -41,7 +52,7 @@ jobs:
     name: 'Rust checks'
     runs-on: 'ubuntu-latest'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable

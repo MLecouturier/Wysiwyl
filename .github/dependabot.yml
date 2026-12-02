@@ -1,0 +1,13 @@
+# Keeps the `uses:` references of the workflows up to date: new majors (Node
+# 24 runtimes, runner-image migrations) and security fixes land as one weekly
+# PR instead of drifting silently until a runner removes an old runtime.
+version: 2
+updates:
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    groups:
+      github-actions:
+        patterns:
+          - '*'
