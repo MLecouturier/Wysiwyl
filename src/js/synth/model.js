@@ -9,50 +9,34 @@ import { noteLengthBeats, formatDurationClock, zonesTotalBeats } from '../core/t
 import { midiNoteName, midiNoteNameHtml, parseTempoRatio } from '../core/utils.js';
 
 // Configurable synth options: the color palette, the note-range bounds
-// and the enabled scales, all replaceable at startup from config.json
+// and the configured scales, all replaceable at startup from config.json
 // (hand-edited via the gear button). Owned here as stores so the rest of
 // the app reads them through getters instead of mutable globals.
 
-// Scales offered for note quantization: values match the backend's Scale
-// enum (serde camelCase). Chromatic = no quantization (default).
-export const SCALE_OPTIONS = [
-    { value: 'chromatic',        key: 'synth.scaleChromatic' },
-    { value: 'major',            key: 'synth.scaleMajor' },
-    { value: 'naturalMinor',     key: 'synth.scaleNaturalMinor' },
-    { value: 'harmonicMinor',    key: 'synth.scaleHarmonicMinor' },
-    { value: 'melodicMinor',     key: 'synth.scaleMelodicMinor' },
-    { value: 'majorPentatonic',  key: 'synth.scaleMajorPentatonic' },
-    { value: 'minorPentatonic',  key: 'synth.scaleMinorPentatonic' },
-    { value: 'blues',            key: 'synth.scaleBlues' },
-    { value: 'dorian',           key: 'synth.scaleDorian' },
-    { value: 'phrygian',         key: 'synth.scalePhrygian' },
-    { value: 'lydian',           key: 'synth.scaleLydian' },
-    { value: 'mixolydian',       key: 'synth.scaleMixolydian' },
-    { value: 'locrian',          key: 'synth.scaleLocrian' },
-    { value: 'wholeTone',        key: 'synth.scaleWholeTone' },
+// Scales offered for note quantization: name + semitone offsets from the
+// tonic (0 = tonic). These are the built-in defaults, mirroring the
+// backend's BUILTIN_SCALES (src-tauri/src/state.rs) until the config file
+// replaces them; from then on config.scales is authoritative.
+export const DEFAULT_SCALES = [
+    { name: 'Chromatic',        notes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], enabled: true },
+    { name: 'Major',            notes: [0, 2, 4, 5, 7, 9, 11],                  enabled: true },
+    { name: 'Natural minor',    notes: [0, 2, 3, 5, 7, 8, 10],                  enabled: true },
+    { name: 'Harmonic minor',   notes: [0, 2, 3, 5, 7, 8, 11],                  enabled: true },
+    { name: 'Melodic minor',    notes: [0, 2, 3, 5, 7, 9, 11],                  enabled: true },
+    { name: 'Major pentatonic', notes: [0, 2, 4, 7, 9],                         enabled: true },
+    { name: 'Minor pentatonic', notes: [0, 3, 5, 7, 10],                        enabled: true },
+    { name: 'Blues',            notes: [0, 3, 5, 6, 7, 10],                     enabled: true },
+    { name: 'Dorian',           notes: [0, 2, 3, 5, 7, 9, 10],                  enabled: true },
+    { name: 'Phrygian',         notes: [0, 1, 3, 5, 7, 8, 10],                  enabled: true },
+    { name: 'Lydian',           notes: [0, 2, 4, 6, 7, 9, 11],                  enabled: true },
+    { name: 'Mixolydian',       notes: [0, 2, 4, 5, 7, 9, 10],                  enabled: true },
+    { name: 'Locrian',          notes: [0, 1, 3, 5, 6, 8, 10],                  enabled: true },
+    { name: 'Whole tone',       notes: [0, 2, 4, 6, 8, 10],                     enabled: true },
 ];
 
-// Semitone offsets from the tonic, within one octave, of each scale.
-// Mirrors the backend's scale_intervals (src-tauri/src/metronome.rs) and
-// is keyed by the same values as SCALE_OPTIONS — the two must stay in
-// sync or the note-range summary would count pitches the backend never
-// plays.
-export const SCALE_INTERVALS = {
-    chromatic:       [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-    major:           [0, 2, 4, 5, 7, 9, 11],
-    naturalMinor:    [0, 2, 3, 5, 7, 8, 10],
-    harmonicMinor:   [0, 2, 3, 5, 7, 8, 11],
-    melodicMinor:    [0, 2, 3, 5, 7, 9, 11],
-    majorPentatonic: [0, 2, 4, 7, 9],
-    minorPentatonic: [0, 3, 5, 7, 10],
-    blues:           [0, 3, 5, 6, 7, 10],
-    dorian:          [0, 2, 3, 5, 7, 9, 10],
-    phrygian:        [0, 1, 3, 5, 7, 8, 10],
-    lydian:          [0, 2, 4, 6, 7, 9, 11],
-    mixolydian:      [0, 2, 4, 5, 7, 9, 10],
-    locrian:         [0, 1, 3, 5, 6, 8, 10],
-    wholeTone:       [0, 2, 4, 6, 8, 10],
-};
+// All twelve semitones: the "no quantization" reference, also the fallback
+// for an unreadable scale definition.
+export const CHROMATIC_NOTES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 const DEFAULT_SYNTH_COLORS = [
     '#ff2f2f', '#ff8c00', '#ffc300', '#b6f000',
@@ -66,43 +50,136 @@ const DEFAULT_NOTE_RANGE_BOUNDS = [[21, 47], [48, 71], [72, 108]];
 
 const synthColors = createStore(DEFAULT_SYNTH_COLORS);
 const noteRangeBounds = createStore(DEFAULT_NOTE_RANGE_BOUNDS);
-const enabledScales = createStore(new Set(SCALE_OPTIONS.map(o => o.value)));
+const scaleDefs = createStore(DEFAULT_SCALES);
 
 export const getSynthColors = () => synthColors.get();
 export const setSynthColors = (colors) => synthColors.set(colors);
 export const getNoteRangeBounds = () => noteRangeBounds.get();
 export const setNoteRangeBounds = (bounds) => noteRangeBounds.set(bounds);
-export const getEnabledScales = () => enabledScales.get();
+export const getScales = () => scaleDefs.get();
 
-// Replaces the enabled scales from the config: unknown values are dropped
-// and Chromatic is always kept (it is the "no quantization" default).
-export function setEnabledScales(values) {
-    const set = new Set(values.filter(v => SCALE_OPTIONS.some(o => o.value === v)));
-    set.add('chromatic');
-    enabledScales.set(set);
+// Normalizes a hand-edited/config note list: integers 0–11 only, sorted and
+// deduplicated (mirrors ScaleEntry::sanitized in the backend).
+function sanitizeNotes(notes) {
+    if (!Array.isArray(notes)) return [];
+    const out = [];
+    for (const value of notes) {
+        const note = Number(value);
+        if (Number.isInteger(note) && note >= 0 && note < 12 && !out.includes(note)) {
+            out.push(note);
+        }
+    }
+    out.sort((a, b) => a - b);
+    return out;
+}
+
+// Replaces the configured scales from the config file. Unusable entries
+// (empty name, no valid note, duplicated name) are dropped; the array order
+// is the menu order and the first entry of a duplicated name wins.
+export function setScales(list) {
+    const seen = new Set();
+    const out = [];
+    for (const entry of Array.isArray(list) ? list : []) {
+        if (!entry || typeof entry !== 'object') continue;
+        const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+        const notes = sanitizeNotes(entry.notes);
+        if (!name || notes.length === 0 || seen.has(name)) continue;
+        seen.add(name);
+        out.push({ name, notes, enabled: entry.enabled !== false });
+    }
+    scaleDefs.set(out);
+}
+
+// Normalizes a scale definition (a stored synth/session scale or a config
+// entry) into { name, notes }, or null when it is unusable.
+function normalizeScale(scale) {
+    if (typeof scale === 'string') {
+        const found = scaleDefs.get().find(s => s.name === scale);
+        return found ? { name: found.name, notes: found.notes.slice() } : null;
+    }
+    if (!scale || typeof scale !== 'object') return null;
+    const name = typeof scale.name === 'string' ? scale.name.trim() : '';
+    const notes = sanitizeNotes(scale.notes);
+    if (!name || notes.length === 0) return null;
+    return { name, notes };
+}
+
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, c => HTML_ESCAPES[c]);
 }
 
 // Options markup for a scale select: the enabled scales, plus a ghost
-// option for `activeScale` when it is globally disabled — a synth using
-// it keeps its value, the config never corrupts a synth's state.
+// option for `activeScale` when it is not exactly among them (globally
+// disabled, removed from the config, or a session's own definition). The
+// option value is its index so a ghost may share a name with a config scale;
+// the name and notes travel in data attributes.
 export function scaleOptionsHtml(activeScale) {
-    const enabled = enabledScales.get();
-    const shown = SCALE_OPTIONS.filter(o => enabled.has(o.value));
-    if (activeScale && !enabled.has(activeScale)) {
-        const ghost = SCALE_OPTIONS.find(o => o.value === activeScale);
-        if (ghost) shown.push(ghost);
+    const active = normalizeScale(activeScale);
+    const shown = scaleDefs.get()
+        .filter(scale => scale.enabled)
+        .map(scale => ({ name: scale.name, notes: scale.notes.slice() }));
+    if (active && !shown.some(scale =>
+        scale.name === active.name && scale.notes.join(',') === active.notes.join(','))) {
+        shown.push(active);
     }
-    return shown.map(o => `<option value="${o.value}">${t(o.key)}</option>`).join('');
+    return shown.map((scale, index) => {
+        const name = escapeHtml(scale.name);
+        return `<option value="${index}" data-name="${name}" data-notes="${scale.notes.join(',')}">${name}</option>`;
+    }).join('');
 }
 
-// Rebuilds a synth card's scale selects from the enabled-scales config,
-// keeping each select's current value (ghost option included)
+// Selects the option matching `activeScale` (exact name + notes), falling
+// back to the first option when it cannot be found.
+export function applyScaleSelection(select, activeScale) {
+    const active = normalizeScale(activeScale)
+        || { name: 'Chromatic', notes: CHROMATIC_NOTES.slice() };
+    select.innerHTML = scaleOptionsHtml(active);
+    const wantedNotes = active.notes.join(',');
+    const index = Array.from(select.options).findIndex(option =>
+        option.dataset.name === active.name && option.dataset.notes === wantedNotes);
+    select.selectedIndex = index >= 0 ? index : 0;
+}
+
+// The scale definition carried by the selected option, or null.
+export function selectedScaleDef(select) {
+    const option = select?.selectedOptions?.[0] || select?.options?.[select?.selectedIndex];
+    if (!option) return null;
+    const name = option.dataset.name || '';
+    const notes = sanitizeNotes((option.dataset.notes || '').split(',').filter(Boolean));
+    if (!name || notes.length === 0) return null;
+    return { name, notes };
+}
+
+// Rebuilds a synth card's scale selects from the configured scales, keeping
+// the synth's current definition (ghost option included). Both selects share
+// one scale, so the first one drives the rebuild. A plain refresh never
+// substitutes a same-named config entry: a session keeps its own copy until
+// the config is hot-reloaded (see syncSynthScaleWithConfig).
 export function refreshScaleSelects(el) {
-    el.querySelectorAll('.synth-scale').forEach(sel => {
-        const current = sel.value || 'chromatic';
-        sel.innerHTML = scaleOptionsHtml(current);
-        sel.value = current;
-    });
+    const current = selectedScaleDef(el.querySelector('.synth-scale'));
+    el.querySelectorAll('.synth-scale').forEach(sel => applyScaleSelection(sel, current));
+}
+
+// Applies a hot-reloaded config to one synth card: when its current scale
+// name exists in the config, the config definition wins (the edited notes
+// are pushed to the backend); a scale absent from the config keeps the
+// session's own definition. Both mono/poly selects stay in sync.
+export function syncSynthScaleWithConfig(el) {
+    const select = el.querySelector('.synth-scale');
+    const active = selectedScaleDef(select);
+    if (!active) return;
+    const configScale = scaleDefs.get().find(scale => scale.name === active.name);
+    if (!configScale) return; // renamed/removed: keep the session's copy
+    const changed = configScale.notes.join(',') !== active.notes.join(',');
+    el.querySelectorAll('.synth-scale').forEach(sel => applyScaleSelection(sel, configScale));
+    if (!changed) return;
+    const root = Number(el.querySelector('.synth-scale-root')?.value) || 0;
+    invoke('set_synth_scale', {
+        id: Number(el.dataset.synthId),
+        scale: { name: configScale.name, notes: configScale.notes },
+        root,
+    }).catch(err => console.error('Error in set_synth_scale:', err));
 }
 
 // Tooltip of the bass / medium / treble buttons, built from the
@@ -151,11 +228,11 @@ export function mergedNoteRanges(bounds, toggles) {
 }
 
 // Number of pitches playable within the given merged ranges for a scale
-// and its tonic: pitches whose pitch class belongs to the scale (mirrors
-// the backend's allowed_pitches). Every scale is counted, chromatic
-// included (it counts them all).
-export function countScaleNotes(ranges, scale, root) {
-    const intervals = SCALE_INTERVALS[scale] || SCALE_INTERVALS.chromatic;
+// (its semitone offsets) and its tonic: pitches whose pitch class belongs
+// to the scale (mirrors the backend's allowed_pitches). Every scale is
+// counted, chromatic included (it counts them all).
+export function countScaleNotes(ranges, notes, root) {
+    const intervals = Array.isArray(notes) && notes.length ? notes : CHROMATIC_NOTES;
     let count = 0;
     for (const [lo, hi] of ranges) {
         for (let note = lo; note <= hi; note++) {
@@ -212,8 +289,8 @@ export function rescaleIntoRange(normalized, bounds, toggles) {
 // Every pitch (0–127) playable within the merged enabled ranges that also
 // belongs to the scale, relative to its tonic. Sorted ascending; empty when
 // a range is too narrow to contain any degree (mirrors allowed_pitches).
-export function allowedPitches(scale, root, bounds, toggles) {
-    const intervals = SCALE_INTERVALS[scale] || SCALE_INTERVALS.chromatic;
+export function allowedPitches(notes, root, bounds, toggles) {
+    const intervals = Array.isArray(notes) && notes.length ? notes : CHROMATIC_NOTES;
     let ranges = mergedNoteRanges(bounds, toggles);
     if (ranges.length === 0) ranges = [[0, 127]];
 
@@ -246,13 +323,23 @@ export function snapToAllowed(note, allowed) {
     return lower != null ? lower : upper;
 }
 
-// Effective MIDI note of a normalized value (0–1) for a scale and its tonic
-// within the enabled ranges: rescale first, then quantize unless chromatic
-// (mirrors effective_note_for).
-export function effectiveNoteForPixel(normalized, scale, root, bounds, toggles) {
+// True when the note list holds all twelve semitones (no quantization).
+function isChromaticNotes(notes) {
+    if (!Array.isArray(notes) || notes.length !== 12) return false;
+    const set = new Set(notes.map(Number));
+    for (let note = 0; note < 12; note++) {
+        if (!set.has(note)) return false;
+    }
+    return true;
+}
+
+// Effective MIDI note of a normalized value (0–1) for a scale (semitone
+// offsets) and its tonic within the enabled ranges: rescale first, then
+// quantize unless every semitone is allowed (mirrors effective_note_for).
+export function effectiveNoteForPixel(normalized, notes, root, bounds, toggles) {
     const note = rescaleIntoRange(normalized, bounds, toggles);
-    if (scale === 'chromatic') return note;
-    return snapToAllowed(note, allowedPitches(scale, root, bounds, toggles));
+    if (isChromaticNotes(notes)) return note;
+    return snapToAllowed(note, allowedPitches(notes, root, bounds, toggles));
 }
 
 // Note(s) a synth would play for an arbitrary pixel, read from the live
@@ -262,7 +349,8 @@ export function effectiveNoteForPixel(normalized, scale, root, bounds, toggles) 
 // reported with `enabled: false` and their note is still computed.
 export function synthNoteForPixel(el, r, g, b) {
     const bounds = noteRangeBounds.get();
-    const scale = el.querySelector('.synth-scale')?.value || 'chromatic';
+    const scale = selectedScaleDef(el.querySelector('.synth-scale'));
+    const notes = scale?.notes || CHROMATIC_NOTES;
     const root = Number(el.querySelector('.synth-scale-root')?.value) || 0;
     const readToggles = group => ['bass', 'medium', 'treble'].map(kind =>
         group.querySelector(`.synth-${kind}`).classList.contains('active')
@@ -273,7 +361,7 @@ export function synthNoteForPixel(el, r, g, b) {
         const shift = Number(el.querySelector('.synth-hue-shift')?.value) || 0;
         const shifted = (pixelHue(r, g, b) + shift) % 360;
         const toggles = readToggles(el.querySelector('.synth-mode-panel-mono .synth-note-range'));
-        return { mode: 'monophonic', note: effectiveNoteForPixel(shifted / 360, scale, root, bounds, toggles) };
+        return { mode: 'monophonic', note: effectiveNoteForPixel(shifted / 360, notes, root, bounds, toggles) };
     }
 
     const groups = el.querySelectorAll('.synth-mode-panel-poly .synth-note-range');
@@ -283,7 +371,7 @@ export function synthNoteForPixel(el, r, g, b) {
     const voices = Array.from(groups).map((group, i) => ({
         channel: channels[i],
         enabled: channelToggles[i]?.classList.contains('active') ?? true,
-        note: effectiveNoteForPixel(values[i] / 255, scale, root, bounds, readToggles(group)),
+        note: effectiveNoteForPixel(values[i] / 255, notes, root, bounds, readToggles(group)),
     }));
     return { mode: 'polyphonic', voices };
 }
@@ -309,7 +397,8 @@ export function updateNoteRangeInfo(idOrEl) {
     if (!infoEl) return;
 
     const bounds = noteRangeBounds.get();
-    const scale = el.querySelector('.synth-scale')?.value || 'chromatic';
+    const scale = selectedScaleDef(el.querySelector('.synth-scale'));
+    const notes = scale?.notes || CHROMATIC_NOTES;
     const root = Number(el.querySelector('.synth-scale-root')?.value) || 0;
 
     const readToggles = group => ['bass', 'medium', 'treble'].map(kind =>
@@ -323,7 +412,7 @@ export function updateNoteRangeInfo(idOrEl) {
         let ranges = mergedNoteRanges(bounds, toggles);
         if (ranges.length === 0) ranges = [[0, 127]];
         const rangeStr = ranges.map(([lo, hi]) => formatNoteRange(lo, hi)).join(' / ');
-        const count = countScaleNotes(ranges, scale, root);
+        const count = countScaleNotes(ranges, notes, root);
         return t('synth.noteRangeItem', { range: rangeStr, count });
     };
 

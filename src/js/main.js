@@ -24,7 +24,7 @@ import { createMetronome, clampBpm } from './audio/metronome.js';
 import { createMirror } from './mirror/window.js';
 import { createMirrorEffectControls } from './mirror/controls.js';
 import { createSessionState, imageNameFromFileName, sessionHasContent, canSaveSession } from './session/session.js';
-import { setSynthColors, setNoteRangeBounds, setEnabledScales, refreshScaleSelects } from './synth/model.js';
+import { setSynthColors, setNoteRangeBounds, setScales, refreshScaleSelects, syncSynthScaleWithConfig } from './synth/model.js';
 import { synthElementById } from './synth/model.js';
 import { updateZonesLabel, updateAllSynthZonesLabels, updateNoteRangeInfo } from './synth/model.js';
 import {
@@ -124,7 +124,7 @@ renderLanguageSwitcher();
 
 // Applies a config payload to the live UI. Shared by the startup load and
 // the live reload; the tempo is deliberately not part of it (see above).
-function applyConfig(config) {
+function applyConfig(config, { syncScales = false } = {}) {
     // Trackpad scroll feel of the wheel-driven steppers (BPM, sliders,
     // synth volume): accumulated deltas per increment. The backend
     // already clamps the persisted value; validate defensively anyway.
@@ -139,14 +139,18 @@ function applyConfig(config) {
             return [Math.max(0, Math.min(127, l)), Math.max(0, Math.min(127, h))];
         }));
     }
-    // Enabled scales: unknown values are dropped, chromatic is always
-    // kept. Synth cards created before the config arrived are refreshed.
-    if (Array.isArray(config.enabled_scales)) {
-        setEnabledScales(config.enabled_scales);
+    // Scales: unusable entries are dropped, the menu follows the array
+    // order. Synth cards created before the config arrived are refreshed.
+    // On a hot reload, a synth whose scale name still exists receives the
+    // edited notes; a scale removed/renamed keeps the session's own copy.
+    if (Array.isArray(config.scales)) {
+        setScales(config.scales);
     }
-    document.querySelectorAll('.synth-block').forEach(el => refreshScaleSelects(el));
-    // The note-range summary follows the configured bounds and enabled scales
-    document.querySelectorAll('.synth-block').forEach(el => updateNoteRangeInfo(Number(el.dataset.synthId)));
+    document.querySelectorAll('.synth-block').forEach(el => {
+        refreshScaleSelects(el);
+        if (syncScales) syncSynthScaleWithConfig(el);
+        updateNoteRangeInfo(Number(el.dataset.synthId));
+    });
     // Global time signature: persisted by the backend, applied live. The
     // cards created before the config arrived are re-rendered for it, and
     // the metronome's beat ring is built at rest (one dot per beat unit).
@@ -170,7 +174,7 @@ invoke('get_config').then(config => {
 
 // Live reload: the backend watcher detected a save of the config file.
 window.__TAURI__.event.listen('config-reloaded', (event) => {
-    applyConfig(event.payload);
+    applyConfig(event.payload, { syncScales: true });
     flashConfigButton();
 }).catch(err => console.error('Error in config-reloaded listener:', err));
 

@@ -1127,7 +1127,10 @@ mod tests {
             [false, true, false],
             [false, false, true],
         ];
-        synth.config.scale = Scale::Blues;
+        synth.config.scale = Scale {
+            name: "Custom blues".into(),
+            notes: vec![0, 3, 5, 6, 7, 10],
+        };
         synth.config.scale_root = 9;
         synth.config.chance = true;
         synth.config.chance_probability = 30;

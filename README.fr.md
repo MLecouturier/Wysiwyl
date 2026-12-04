@@ -33,7 +33,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - **Timing** — quantize sur la mesure maître (un pas est forcé à chaque début de période, dérivée de la signature rythmique) et chance (probabilité de jeu par pas).
 - **Accent** — niveaux de vélocité par temps (off / faible / normal / fort), multipliés par des valeurs globales du fichier de config.
 - **Plage de notes** — filtres basses (21–47), médiums (48–71), aigus (72–108) cumulables (bornes configurables), un par voix en polyphonique ; la note est recalée dans la plage autorisée.
-- **Gamme** — accroche les notes à l'une des 14 gammes, avec une tonique choisissable (Chromatic = aucune quantification).
+- **Gamme** — accroche les notes à une gamme définie dans le fichier de config (les 14 gammes intégrées servent de valeurs par défaut), avec une tonique choisissable (une gamme de douze demi-tons = aucune quantification).
 - **Vélocité** — fenêtre min–max, en mode relatif (recalage) ou clamp.
 - **MIDI** — port, canal (1–16, premier libre par défaut), volume de canal (CC 7) avec mute, et choix de banque/programme.
 - **Organisation** — couleur d'identification, bascule de surlignage des zones, panneau d'infos (pixel, note, plages), renommage (double-clic), réordonnancement au glisser, copie des paramètres/zones d'un autre synthé, suppression sécurisée (double clic), enregistrement comme gabarit par défaut.
@@ -59,7 +59,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - Format version 3 (zones en RLE) ; les fichiers plus anciens sont refusés avec un message clair. L'état de lecture n'est pas restauré. Fermer une session sauvegardable avec des modifications non enregistrées propose de sauvegarder.
 
 ### Configuration globale
-Un fichier JSON (ouvert via le bouton engrenage) regroupe les options globales, appliquées au démarrage ; une fois ouvert il est surveillé et se recharge à chaud. Clés :
+Un fichier JSONC — du JSON avec commentaires `//` et `/* */` (ouvert via le bouton engrenage) — regroupe les options globales, appliquées au démarrage ; une fois ouvert il est surveillé et se recharge à chaud. Le fichier est généré avec un commentaire en anglais pour chaque clé, et ces commentaires sont conservés quand l'application le sauvegarde. Clés :
 
 - `max_image_size` — plus grand côté des images importées (0 = plafonné à 8192).
 - `default_bpm` — tempo de démarrage.
@@ -68,7 +68,15 @@ Un fichier JSON (ouvert via le bouton engrenage) regroupe les options globales, 
 - `accent_levels` — multiplicateurs de vélocité des quatre niveaux d'accent.
 - `note_range_bounds` — bornes basses/hautes des filtres basses/médiums/aigus.
 - `synth_colors` — palette du sélecteur de couleur des synthés.
-- `enabled_scales` — gammes proposées dans les sélecteurs de gamme.
+- `scales` — gammes proposées dans les sélecteurs de gamme, dans l'ordre du menu. Chaque entrée contient `name` (texte libre, unique, affiché tel quel — non traduit), `notes` (demi-tons depuis la tonique choisie, `0` = tonique, valeurs `0–11`, triées/dédoublonnées au chargement) et `enabled` (présence dans les menus). Les valeurs par défaut reprennent les 14 gammes intégrées ; une gamme désactivée utilisée par un synthé ou une session reste disponible pour lui via une option fantôme, et une session conserve sa propre copie des notes.
+
+  ```json
+  "scales": [
+    { "name": "Majeure",  "notes": [0, 2, 4, 5, 7, 9, 11], "enabled": true },
+    { "name": "Ma gamme", "notes": [0, 1, 4, 5, 7, 8, 11], "enabled": true },
+    { "name": "Masquée",  "notes": [0, 3, 6, 9],           "enabled": false }
+  ]
+  ```
 - `default_synth` — gabarit appliqué aux nouveaux synthés.
 - `wheel_trackpad_threshold` — sensibilité de défilement des champs de valeur.
 - `pizzicato_gate_ms` — durée minimale de note en mode pizzicato.

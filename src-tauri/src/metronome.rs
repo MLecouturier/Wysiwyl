@@ -15,7 +15,7 @@ use crate::locks::MutexExt;
 use crate::midi;
 use crate::state::{
     AccentLevel, AccentLevels, CachedSequence, ImageState, LaunchQuantize, MidiState, NoteLength,
-    ReadingDirection, RowRun, Scale, Synth, SynthConfig, SynthMode, SynthPlaybackState, SynthState,
+    ReadingDirection, RowRun, Synth, SynthConfig, SynthMode, SynthPlaybackState, SynthState,
     SynthStateEvent, TimeSignature, Zone,
 };
 
@@ -1456,33 +1456,13 @@ fn rescale_into_range(normalized: f32, bounds: &[(u8, u8); 3], toggles: &[bool; 
     merged[merged.len() - 1].1
 }
 
-/// Semitone offsets from the tonic of each scale, within one octave.
-fn scale_intervals(scale: Scale) -> &'static [u8] {
-    match scale {
-        Scale::Chromatic => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-        Scale::Major => &[0, 2, 4, 5, 7, 9, 11],
-        Scale::NaturalMinor => &[0, 2, 3, 5, 7, 8, 10],
-        Scale::HarmonicMinor => &[0, 2, 3, 5, 7, 8, 11],
-        Scale::MelodicMinor => &[0, 2, 3, 5, 7, 9, 11],
-        Scale::MajorPentatonic => &[0, 2, 4, 7, 9],
-        Scale::MinorPentatonic => &[0, 3, 5, 7, 10],
-        Scale::Blues => &[0, 3, 5, 6, 7, 10],
-        Scale::Dorian => &[0, 2, 3, 5, 7, 9, 10],
-        Scale::Phrygian => &[0, 1, 3, 5, 7, 8, 10],
-        Scale::Lydian => &[0, 2, 4, 6, 7, 9, 11],
-        Scale::Mixolydian => &[0, 2, 4, 5, 7, 9, 10],
-        Scale::Locrian => &[0, 1, 3, 5, 6, 8, 10],
-        Scale::WholeTone => &[0, 2, 4, 6, 8, 10],
-    }
-}
-
 /// All pitches (0–127) a synth may land on: those within its merged
 /// enabled note-range sub-ranges (the full 0–127 range when none is
 /// enabled) that also belong to its scale, relative to its tonic.
 /// The result is sorted ascending; it can be empty when the ranges are
 /// too narrow to contain any degree of the scale.
 fn allowed_pitches(synth: &Synth, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<u8> {
-    let intervals = scale_intervals(synth.config.scale);
+    let intervals = &synth.config.scale.notes;
     let ranges = merged_note_ranges(bounds, toggles);
     let ranges = if ranges.is_empty() {
         vec![(0u8, 127u8)]
@@ -1534,8 +1514,8 @@ fn snap_to_allowed(note: u8, allowed: &[u8]) -> u8 {
 
 /// Full pixel-to-pitch translation for one voice: rescales the normalized
 /// hue/channel value across the enabled note-range sub-ranges, then
-/// quantizes the result to the synth's scale (no-op when Chromatic —
-/// the historical behavior, every semitone allowed).
+/// quantizes the result to the synth's scale (no-op when the scale holds
+/// all twelve semitones — the historical behavior, every semitone allowed).
 fn effective_note_for(
     synth: &Synth,
     normalized: f32,
@@ -1543,7 +1523,7 @@ fn effective_note_for(
     toggles: &[bool; 3],
 ) -> u8 {
     let note = rescale_into_range(normalized, bounds, toggles);
-    if synth.config.scale == Scale::Chromatic {
+    if synth.config.scale.is_chromatic() {
         note
     } else {
         snap_to_allowed(note, &allowed_pitches(synth, bounds, toggles))
@@ -2722,6 +2702,7 @@ pub fn step_synth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Scale;
 
     const BOUNDS: [(u8, u8); 3] = [(21, 47), (48, 71), (72, 108)];
 
@@ -3008,15 +2989,20 @@ mod tests {
     /// A synth configured for a scale (used by the quantization tests).
     fn scaled_synth(scale: Scale, root: u8) -> Synth {
         let mut synth = Synth::new(1);
-        synth.config.scale = scale;
+        synth.config.scale = scale.sanitized();
         synth.config.scale_root = root;
         synth
+    }
+
+    /// One of the built-in scales, by its legacy id.
+    fn builtin(id: &str) -> Scale {
+        crate::state::builtin_scale(id).expect("known built-in scale")
     }
 
     #[test]
     fn snaps_to_the_nearest_degree_of_the_scale() {
         // C major, no range filter: every note lands on a scale tone
-        let synth = scaled_synth(Scale::Major, 0);
+        let synth = scaled_synth(builtin("major"), 0);
         let allowed = allowed_pitches(&synth, &BOUNDS, &[false; 3]);
         // C#4 (61) is equidistant between C4 (60) and D4 (62): tie → lower
         assert_eq!(snap_to_allowed(61, &allowed), 60);
@@ -3034,7 +3020,7 @@ mod tests {
     fn scale_respects_the_root_and_the_enabled_ranges() {
         // A minor pentatonic, bass range [21, 47] only: allowed pitches
         // are the A-minor-pentatonic tones within [21, 47]
-        let synth = scaled_synth(Scale::MinorPentatonic, 9); // A
+        let synth = scaled_synth(builtin("minorPentatonic"), 9); // A
         let allowed = allowed_pitches(&synth, &BOUNDS, &[true, false, false]);
         assert!(!allowed.is_empty());
         for &n in &allowed {
@@ -3055,7 +3041,7 @@ mod tests {
         // Medium range manually narrowed to [61, 61] (a single C#4):
         // no C-major degree in it, the snap must leave the note alone
         let bounds = [(21, 47), (61, 61), (72, 108)];
-        let synth = scaled_synth(Scale::Major, 0);
+        let synth = scaled_synth(builtin("major"), 0);
         let allowed = allowed_pitches(&synth, &bounds, &[false, true, false]);
         assert!(allowed.is_empty());
         assert_eq!(snap_to_allowed(61, &allowed), 61);
@@ -3065,7 +3051,7 @@ mod tests {
     fn quantized_sweep_rises_monotonically() {
         // Full hue sweep quantized to C major pentatonic: the pitch never
         // decreases as the hue rises (snapping to a sorted set is monotonic)
-        let synth = scaled_synth(Scale::MajorPentatonic, 0);
+        let synth = scaled_synth(builtin("majorPentatonic"), 0);
         let notes: Vec<u8> = (0..=200)
             .map(|i| effective_note_for(&synth, i as f32 / 200.0, &BOUNDS, &[false; 3]))
             .collect();
@@ -3081,7 +3067,7 @@ mod tests {
     #[test]
     fn chromatic_scale_leaves_the_rescaled_note_untouched() {
         // The default must reproduce the historical behavior exactly
-        let synth = scaled_synth(Scale::Chromatic, 0);
+        let synth = scaled_synth(builtin("chromatic"), 0);
         let toggles = [false, true, false];
         for i in 0..=100 {
             let normalized = i as f32 / 100.0;

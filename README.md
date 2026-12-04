@@ -33,7 +33,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Timing** — quantize to the master bar (a step is forced on each period start, derived from the time signature) and chance (per-step play probability).
 - **Accent** — per-beat velocity levels (off / weak / normal / strong), multiplied by global values from the config file.
 - **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range.
-- **Scale** — snap the notes to one of 14 scales, with a selectable tonic (Chromatic = no quantization).
+- **Scale** — snap the notes to a scale defined in the config file (the 14 built-ins are the defaults), with a selectable tonic (a scale holding all twelve semitones = no quantization).
 - **Velocity** — min–max window, in relative (rescale) or clamp mode.
 - **MIDI** — port, channel (1–16, first free by default), channel volume (CC 7) with mute, and bank/program selection.
 - **Organisation** — color tag, zone-highlight toggle, info panel (pixel, note, ranges), rename (double-click), reorder by drag, copy parameters/zones from another synth, safe removal (click twice), save as default template.
@@ -59,7 +59,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing a saveable session with unsaved changes prompts to save.
 
 ### Global Configuration
-A JSON file (opened with the gear button) holds app-wide options, applied at startup; once opened it is watched and reloads live. Keys:
+A JSONC file — JSON with `//` and `/* */` comments (opened with the gear button) — holds app-wide options, applied at startup; once opened it is watched and reloads live. The file is generated with an English comment for every key, and those comments are preserved when the app saves it. Keys:
 
 - `max_image_size` — longest side of imported images (0 = capped to 8192).
 - `default_bpm` — startup tempo.
@@ -68,7 +68,15 @@ A JSON file (opened with the gear button) holds app-wide options, applied at sta
 - `accent_levels` — velocity multipliers of the four accent levels.
 - `note_range_bounds` — low/high note bounds of the bass/medium/treble filters.
 - `synth_colors` — palette of the synth color picker.
-- `enabled_scales` — scales offered in the synth scale selects.
+- `scales` — scales offered in the synth scale selects, in menu order. Each entry holds `name` (free text, unique, used verbatim — not translated), `notes` (semitone offsets from the selected tonic, `0` = tonic, values `0–11`, sorted/deduplicated on load) and `enabled` (whether it appears in the menus). The defaults list the 14 built-in scales; a disabled scale used by an existing synth or session stays available to it as a ghost option, and a session keeps its own copy of the notes.
+
+  ```json
+  "scales": [
+    { "name": "Major",    "notes": [0, 2, 4, 5, 7, 9, 11], "enabled": true },
+    { "name": "My scale", "notes": [0, 1, 4, 5, 7, 8, 11], "enabled": true },
+    { "name": "Hidden",   "notes": [0, 3, 6, 9],           "enabled": false }
+  ]
+  ```
 - `default_synth` — template applied to new synths.
 - `wheel_trackpad_threshold` — scroll sensitivity of the value fields.
 - `pizzicato_gate_ms` — minimum note duration in pizzicato mode.

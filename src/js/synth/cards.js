@@ -15,7 +15,7 @@ import {
 } from '../core/state.js';
 import { appEvents } from '../core/state.js';
 import { synthElementById } from './model.js';
-import { scaleOptionsHtml, applyNoteRangeTitles, getSynthColors } from './model.js';
+import { applyScaleSelection, selectedScaleDef, applyNoteRangeTitles, getSynthColors } from './model.js';
 import { updateZonesLabel, cycleZonesDisplayMode } from './model.js';
 import { synthDisplayName, setPlayButtonState, setSynthPlaying } from './model.js';
 import { applySynthInfoCollapsed, toggleSynthInfoCollapsed, updateNoteRangeInfo } from './model.js';
@@ -263,14 +263,12 @@ export function applySynthConfig(el, cfg) {
     });
     // Scale quantization (shared by both panels; defaults for sessions
     // saved before the option existed). The select is rebuilt with the
-    // restored scale as the active one: if it is globally disabled the
-    // ghost option keeps it selectable instead of corrupting the value.
-    const scale = cfg.scale || 'chromatic';
+    // restored scale as the active one: a same-named config entry with
+    // different notes, or a globally disabled/removed scale, becomes a
+    // ghost option so the session's own definition stays selectable.
+    const scale = cfg.scale;
     const scaleRoot = Number.isInteger(cfg.scale_root) ? cfg.scale_root : 0;
-    el.querySelectorAll('.synth-scale').forEach(sel => {
-        sel.innerHTML = scaleOptionsHtml(scale);
-        sel.value = scale;
-    });
+    el.querySelectorAll('.synth-scale').forEach(sel => applyScaleSelection(sel, scale));
     el.querySelectorAll('.synth-scale-root').forEach(sel => { sel.value = String(scaleRoot); });
     // Silence pattern (16 steps + repeat): the grid and the repeat button
     // only show while the pattern mode is armed (see .pattern-armed). The
@@ -770,13 +768,12 @@ export function createSynthElement(id, cfg = null) {
     // stays within the enabled note ranges.
     const scaleSelects = el.querySelectorAll('.synth-scale');
     const scaleRootSelects = el.querySelectorAll('.synth-scale-root');
-    // Rebuild the options while preserving the value applySynthConfig may
-    // have restored from a session (an innerHTML reset would otherwise
+    // Rebuild the options while preserving the definition applySynthConfig
+    // may have restored from a session (an innerHTML reset would otherwise
     // drop it back to the first scale).
+    const restoredScale = selectedScaleDef(scaleSelects[0]);
     scaleSelects.forEach(sel => {
-        const current = sel.value || 'chromatic';
-        sel.innerHTML = scaleOptionsHtml(current);
-        sel.value = current;
+        applyScaleSelection(sel, restoredScale);
     });
     scaleRootSelects.forEach(sel => {
         const current = sel.value || '0';
@@ -786,14 +783,16 @@ export function createSynthElement(id, cfg = null) {
         sel.value = current;
     });
     const sendSynthScale = () => {
-        const scale = scaleSelects[0].value;
+        const scale = selectedScaleDef(scaleSelects[0]);
         const root = Number(scaleRootSelects[0].value);
+        if (!scale) return;
         invoke('set_synth_scale', { id, scale, root })
             .catch(err => console.error('Error in set_synth_scale:', err));
         updateNoteRangeInfo(id);
     };
     scaleSelects.forEach(sel => sel.addEventListener('change', () => {
-        scaleSelects.forEach(other => { other.value = sel.value; });
+        const index = sel.selectedIndex;
+        scaleSelects.forEach(other => { other.selectedIndex = index; });
         sendSynthScale();
     }));
     scaleRootSelects.forEach(sel => sel.addEventListener('change', () => {

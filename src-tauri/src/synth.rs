@@ -1021,7 +1021,8 @@ pub fn set_synth_note_ranges(
 
 /// Sets the scale the synth's notes are quantized to, and its tonic
 /// (a pitch class 0–11, 0 = C). The scale is shared by the monophonic
-/// note and every polyphonic voice. Chromatic disables quantization.
+/// note and every polyphonic voice. A scale holding all twelve semitones
+/// disables quantization.
 #[tauri::command]
 pub fn set_synth_scale(
     id: u32,
@@ -1032,7 +1033,7 @@ pub fn set_synth_scale(
     let mut synths = state.synths.lock_safe();
     match synths.get_mut(&id) {
         Some(synth) => {
-            synth.config.scale = scale;
+            synth.config.scale = scale.sanitized();
             synth.config.scale_root = root % 12;
             Ok(())
         }

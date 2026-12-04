@@ -84,28 +84,147 @@ pub enum ReadingDirection {
     SpiralReverse,
 }
 
+/// Built-in scales: legacy id (the value the old `Scale` enum serialized
+/// to, still accepted when reading old files), display name and semitone
+/// offsets from the tonic, in canonical order. The config file starts from
+/// this list; from then on the user's own `scales` array is authoritative.
+pub const BUILTIN_SCALES: &[(&str, &str, &[u8])] = &[
+    (
+        "chromatic",
+        "Chromatic",
+        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    ),
+    ("major", "Major", &[0, 2, 4, 5, 7, 9, 11]),
+    ("naturalMinor", "Natural minor", &[0, 2, 3, 5, 7, 8, 10]),
+    ("harmonicMinor", "Harmonic minor", &[0, 2, 3, 5, 7, 8, 11]),
+    ("melodicMinor", "Melodic minor", &[0, 2, 3, 5, 7, 9, 11]),
+    ("majorPentatonic", "Major pentatonic", &[0, 2, 4, 7, 9]),
+    ("minorPentatonic", "Minor pentatonic", &[0, 3, 5, 7, 10]),
+    ("blues", "Blues", &[0, 3, 5, 6, 7, 10]),
+    ("dorian", "Dorian", &[0, 2, 3, 5, 7, 9, 10]),
+    ("phrygian", "Phrygian", &[0, 1, 3, 5, 7, 8, 10]),
+    ("lydian", "Lydian", &[0, 2, 4, 6, 7, 9, 11]),
+    ("mixolydian", "Mixolydian", &[0, 2, 4, 5, 7, 9, 10]),
+    ("locrian", "Locrian", &[0, 1, 3, 5, 6, 8, 10]),
+    ("wholeTone", "Whole tone", &[0, 2, 4, 6, 8, 10]),
+];
+
 /// Musical scale the derived notes are quantized to: each raw note is
 /// snapped to the nearest degree of the scale that stays within the
-/// enabled note ranges. Chromatic (the default) means no quantization
-/// at all — every semitone is allowed, i.e. the historical behavior.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum Scale {
-    #[default]
-    Chromatic,
-    Major,
-    NaturalMinor,
-    HarmonicMinor,
-    MelodicMinor,
-    MajorPentatonic,
-    MinorPentatonic,
-    Blues,
-    Dorian,
-    Phrygian,
-    Lydian,
-    Mixolydian,
-    Locrian,
-    WholeTone,
+/// enabled note ranges. `notes` are semitone offsets from the selected
+/// tonic (0–11); a scale holding all twelve is Chromatic and means no
+/// quantization at all — every semitone is allowed, the historical
+/// behavior. Scales are user data: they live in the config file (name,
+/// notes, enabled) and are copied into each synth/session so a saved
+/// document keeps its sound when the config changes.
+#[derive(Clone, PartialEq, Eq, Serialize, Debug)]
+pub struct Scale {
+    pub name: String,
+    pub notes: Vec<u8>,
+}
+
+impl Scale {
+    /// The "no quantization" scale: all twelve semitones.
+    pub fn chromatic() -> Self {
+        Self {
+            name: "Chromatic".to_string(),
+            notes: (0..12).collect(),
+        }
+    }
+
+    /// A copy with hand-edited values brought into shape: notes outside
+    /// 0–11 are dropped, then the list is sorted and deduplicated; an empty
+    /// name becomes "Custom" and an empty note list falls back to Chromatic
+    /// (no quantization rather than a synth that can never produce a note).
+    pub fn sanitized(&self) -> Self {
+        let mut notes: Vec<u8> = self.notes.iter().copied().filter(|n| *n < 12).collect();
+        notes.sort_unstable();
+        notes.dedup();
+        let name = self.name.trim();
+        let name = if name.is_empty() {
+            "Custom".to_string()
+        } else {
+            name.chars().take(64).collect()
+        };
+        if notes.is_empty() {
+            return Self {
+                name,
+                notes: (0..12).collect(),
+            };
+        }
+        Self { name, notes }
+    }
+
+    /// True when every semitone is allowed (no quantization).
+    pub fn is_chromatic(&self) -> bool {
+        self.notes.len() == 12
+    }
+}
+
+impl Default for Scale {
+    fn default() -> Self {
+        Self::chromatic()
+    }
+}
+
+/// The built-in scales, legacy id included, in canonical order. Used to
+/// seed the config file and to read old sessions/config files.
+pub fn builtin_scales() -> Vec<(&'static str, Scale)> {
+    BUILTIN_SCALES
+        .iter()
+        .map(|(id, name, notes)| {
+            (
+                *id,
+                Scale {
+                    name: (*name).to_string(),
+                    notes: notes.to_vec(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Resolves a legacy scale id (the old enum's serialized value).
+pub fn builtin_scale(id: &str) -> Option<Scale> {
+    builtin_scales()
+        .into_iter()
+        .find(|(legacy_id, _)| *legacy_id == id)
+        .map(|(_, scale)| scale)
+}
+
+/// Reads a hand-edited note list leniently: integers outside 0–11 (negative
+/// values included) are dropped instead of rejecting the whole scale.
+pub fn deserialize_notes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    let values = Vec::<i64>::deserialize(deserializer)?;
+    Ok(values
+        .into_iter()
+        .filter_map(|note| u8::try_from(note).ok())
+        .filter(|note| *note < 12)
+        .collect())
+}
+
+/// Reads either a legacy id string (`"blues"`, sessions and config files
+/// written before scales became user data) or a full definition
+/// (`{ "name": "...", "notes": [...] }`).
+impl<'de> Deserialize<'de> for Scale {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum ScaleRepr {
+            Legacy(String),
+            Full {
+                name: String,
+                #[serde(deserialize_with = "deserialize_notes")]
+                notes: Vec<u8>,
+            },
+        }
+        match ScaleRepr::deserialize(deserializer)? {
+            ScaleRepr::Legacy(id) => builtin_scale(&id)
+                .map(|scale| scale.sanitized())
+                .ok_or_else(|| de::Error::custom(format!("unknown scale: {id:?}"))),
+            ScaleRepr::Full { name, notes } => Ok(Scale { name, notes }.sanitized()),
+        }
+    }
 }
 
 /// Time signature of the metronome: the frame the accent grid is read
@@ -561,7 +680,7 @@ pub struct SynthConfig {
     pub note_legato: bool, // true: tie identical consecutive notes (no re-attack)
     pub mono_note_range: [bool; 3], // bass/medium/treble for the monophonic note
     pub voice_note_ranges: [[bool; 3]; 3], // same, per R/G/B voice, polyphonic mode
-    pub scale: Scale,     // scale the derived notes are snapped to (Chromatic = none)
+    pub scale: Scale,     // scale the derived notes are snapped to (12 semitones = none)
     pub scale_root: u8,   // scale tonic as a pitch class 0-11 (0 = C)
     pub quantize: bool, // realign the step grid on the bar (a step forced on every period boundary)
     /// Chance: each step has `chance_probability` % of being played and is
@@ -631,7 +750,7 @@ impl Default for SynthConfig {
             note_legato: false,
             mono_note_range: [false, false, false],
             voice_note_ranges: [[false, false, false]; 3],
-            scale: Scale::Chromatic,
+            scale: Scale::default(),
             scale_root: 0,
             quantize: false,
             chance: false,
@@ -666,6 +785,7 @@ impl SynthConfig {
         config.velocity_max = self.velocity_max.clamp(config.velocity_min, 127);
         config.hue_shift = self.hue_shift.min(360);
         config.note_lengths = normalize_note_lengths(&self.note_lengths);
+        config.scale = self.scale.sanitized();
         config.scale_root = self.scale_root.min(11);
         config.chance_probability = self.chance_probability.clamp(1, 100);
         config
@@ -832,6 +952,28 @@ impl Default for MidiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_scales_are_valid_definitions() {
+        let scales = builtin_scales();
+        assert_eq!(scales.len(), 14);
+        for (id, scale) in scales {
+            assert!(!id.is_empty());
+            assert!(!scale.name.is_empty());
+            assert!(!scale.notes.is_empty());
+            assert!(scale.notes.iter().all(|note| *note < 12));
+            assert_eq!(
+                scale.notes,
+                scale.sanitized().notes,
+                "{id} notes are normalized"
+            );
+        }
+        assert_eq!(
+            builtin_scale("major").unwrap().notes,
+            vec![0, 2, 4, 5, 7, 9, 11]
+        );
+        assert!(builtin_scale("unknown").is_none());
+    }
 
     #[test]
     fn synth_view_flattens_config_and_omits_playback() {
