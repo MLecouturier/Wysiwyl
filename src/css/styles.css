@@ -1982,6 +1982,104 @@ button.toggle-btn.active:hover {
   opacity: 0.45;
 }
 
+.synth-note-mapping {
+  display: flex;
+  flex-shrink: 0;
+  border: 1px solid #333;
+  border-radius: 0.25rem;
+  overflow: hidden;
+}
+
+.synth-note-mapping-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0 0.25rem;
+  border: none;
+  border-left: 1px solid #333;
+  background: none;
+  color: #ccc;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.synth-note-mapping-btn:first-child {
+  border-left: none;
+}
+.synth-note-mapping-btn:hover {
+  color: #e0e0e0;
+}
+.synth-note-mapping-btn.active {
+  background-color: #3a7bd5;
+  color: #fff;
+}
+.synth-note-mapping-btn .material-symbols-outlined {
+  font-size: 1.05rem;
+}
+.synth-note-mapping-btn[data-mapping=sectors_descending] .material-symbols-outlined {
+  transform: scaleX(-1);
+}
+
+.hue-ruler {
+  position: relative;
+  flex: 1 0 100%;
+  height: 0.85rem;
+  margin-top: -0.2rem;
+  overflow: hidden;
+}
+
+.hue-sector-tick {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 0.3rem;
+  background-color: #333;
+  transform: translateX(-50%);
+}
+
+.hue-sector-label {
+  position: absolute;
+  top: 0.24rem;
+  font-size: 0.55rem;
+  line-height: 1;
+  color: #888;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.hue-range-segment {
+  position: absolute;
+  top: 0;
+  height: 0.3rem;
+  box-sizing: border-box;
+  background-color: rgba(58, 123, 213, 0.28);
+  border-left: 1px solid #333;
+  border-right: 1px solid #333;
+}
+
+.hue-range-label {
+  position: absolute;
+  top: 0.24rem;
+  font-size: 0.55rem;
+  line-height: 1;
+  color: #888;
+  white-space: nowrap;
+}
+
+.hue-range-label-low {
+  left: 0.15rem;
+}
+
+.hue-range-label-high {
+  right: 0.15rem;
+}
+
+.hue-range-label-single {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .synth-mode-btn {
   flex-grow: 1;
 }

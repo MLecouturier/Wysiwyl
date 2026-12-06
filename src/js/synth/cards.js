@@ -5,7 +5,7 @@
 
 import { t, applyTranslations } from '../core/i18n.js';
 import { getTemplate } from '../core/templates.js';
-import { NOTE_NAMES, playAllStatus, mutedVolume, parseTempoRatio, tempoRatioOption } from '../core/utils.js';
+import { NOTE_NAMES, playAllStatus, mutedVolume, parseTempoRatio, tempoRatioOption, midiNoteName } from '../core/utils.js';
 import { rectZone, zoneCellSet, rebuildZones } from '../core/geometry.js';
 import { viewer } from '../core/state.js';
 import {
@@ -18,7 +18,7 @@ import { synthElementById } from './model.js';
 import { applyScaleSelection, selectedScaleDef, applyNoteRangeTitles, getSynthColors } from './model.js';
 import { updateZonesLabel, cycleZonesDisplayMode } from './model.js';
 import { synthDisplayName, setPlayButtonState, setSynthPlaying } from './model.js';
-import { applySynthInfoCollapsed, toggleSynthInfoCollapsed, updateNoteRangeInfo } from './model.js';
+import { applySynthInfoCollapsed, toggleSynthInfoCollapsed, updateNoteRangeInfo, hueSectors, linearRangeSegments, getNoteRangeBounds } from './model.js';
 import { isWheelNotch, getTrackpadThreshold } from '../audio/stepper.js';
 import { attachVerticalDrag } from '../core/drag-value.js';
 import { sendProgramSelection, updateProgramDisplay } from './model.js';
@@ -181,6 +181,92 @@ function syncLegatoAvailability(el) {
     el.querySelector('.synth-note-legato').classList.toggle('inactive', !sustainOn);
 }
 
+// Monophonic hue-to-note mappings, in the control's order.
+const NOTE_MAPPINGS = ['linear', 'sectors_ascending', 'sectors_descending'];
+
+// Reflects the monophonic mapping on its three-way segmented control.
+function setNoteMapping(el, mapping) {
+    const value = NOTE_MAPPINGS.includes(mapping) ? mapping : 'linear';
+    el.querySelectorAll('.synth-note-mapping-btn').forEach(btn => {
+        const active = btn.dataset.mapping === value;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+    });
+}
+
+// Draws the ruler under the hue-shift slider. Sector mapping: one separator
+// per boundary and the pitch class of each sector, in scale order (the tonic
+// first). Linear mapping: one segment per selected note range, its width
+// proportional to the range's number of notes, with the low note value at its
+// left edge and the high note value at its right edge.
+// The gradient is anchored on the slider's thumb (--hue-rot), so a track
+// position x represents the shifted hue x*360: both rulers stay in place and
+// the colours slide underneath when the shift moves.
+export function updateHueRuler(el) {
+    const overlay = el.querySelector('.hue-ruler');
+    if (!overlay) return;
+    const mapping = el.querySelector('.synth-note-mapping-btn.active')?.dataset.mapping || 'linear';
+    const marks = [];
+
+    if (mapping === 'linear') {
+        const toggles = ['bass', 'medium', 'treble'].map(kind =>
+            el.querySelector(`.synth-mode-panel-mono .synth-${kind}`).classList.contains('active'));
+        const segments = linearRangeSegments(getNoteRangeBounds(), toggles);
+        segments.forEach(segment => {
+            const block = document.createElement('span');
+            block.className = 'hue-range-segment';
+            block.style.left = `${segment.start * 100}%`;
+            block.style.width = `${(segment.end - segment.start) * 100}%`;
+            const low = midiNoteName(segment.lo);
+            const high = midiNoteName(segment.hi);
+            block.title = low === high ? low : `${low}–${high}`;
+
+            if (low === high) {
+                const label = document.createElement('span');
+                label.className = 'hue-range-label hue-range-label-single';
+                label.textContent = low;
+                block.appendChild(label);
+            } else {
+                const lowLabel = document.createElement('span');
+                lowLabel.className = 'hue-range-label hue-range-label-low';
+                lowLabel.textContent = low;
+                block.appendChild(lowLabel);
+                const highLabel = document.createElement('span');
+                highLabel.className = 'hue-range-label hue-range-label-high';
+                highLabel.textContent = high;
+                block.appendChild(highLabel);
+            }
+            marks.push(block);
+        });
+        overlay.replaceChildren(...marks);
+        overlay.classList.remove('hidden');
+        return;
+    }
+
+    const scale = selectedScaleDef(el.querySelector('.synth-scale'));
+    const root = Number(el.querySelector('.synth-scale-root')?.value) || 0;
+    const sectors = hueSectors(scale?.notes || [], root);
+    const position = angle => (((angle % 360) + 360) % 360) / 360 * 100;
+
+    sectors.forEach((sector, i) => {
+        if (i > 0) {
+            const tick = document.createElement('span');
+            tick.className = 'hue-sector-tick';
+            tick.style.left = `${position(sector.start)}%`;
+            marks.push(tick);
+        }
+        const name = NOTE_NAMES[sector.pitchClass] || '';
+        const label = document.createElement('span');
+        label.className = 'hue-sector-label';
+        label.style.left = `${position((sector.start + sector.end) / 2)}%`;
+        label.textContent = name;
+        label.title = name;
+        marks.push(label);
+    });
+    overlay.replaceChildren(...marks);
+    overlay.classList.toggle('hidden', sectors.length === 0);
+}
+
 // Reflects a newly created synth's backend state (built from the
 // default-synth template) into its UI. No backend calls needed: the state
 // is already applied server-side.
@@ -293,6 +379,9 @@ export function applySynthConfig(el, cfg) {
     accentToggle.setAttribute('aria-pressed', String(!!cfg.accent_enabled));
     el.querySelector('.synth-accent-section').classList.toggle('accent-on', !!cfg.accent_enabled);
     renderAccentGrid(el);
+    // Monophonic hue -> note mapping and its ruler (sectors or note ranges).
+    setNoteMapping(el, cfg.note_mapping);
+    updateHueRuler(el);
     // The note-range summary follows the restored mode, ranges and scale
     updateNoteRangeInfo(el);
 }
@@ -724,8 +813,22 @@ export function createSynthElement(id, cfg = null) {
         const hueShift = Number(hueShiftInput.value);
         hueShiftVal.textContent = `${hueShift}°`;
         anchorHueGradient(hueShiftInput, hueShift);
+        updateHueRuler(el);
         invoke('set_synth_hue_shift', { id, hueShift })
             .catch(err => console.error('Error in set_synth_hue_shift:', err));
+    });
+
+    // ---- Monophonic hue -> note mapping: linear / sectors low->high /
+    // sectors high->low. The sector ruler only shows in the sector modes.
+    el.querySelectorAll('.synth-note-mapping-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const mapping = btn.dataset.mapping;
+            if (btn.classList.contains('active')) return;
+            setNoteMapping(el, mapping);
+            updateHueRuler(el);
+            invoke('set_synth_note_mapping', { id, mapping })
+                .catch(err => console.error('Error in set_synth_note_mapping:', err));
+        });
     });
 
     // LFO modulation target: the hue shift can be driven by an image LFO
@@ -757,6 +860,7 @@ export function createSynthElement(id, cfg = null) {
         btn.addEventListener('click', () => {
             btn.classList.toggle('active');
             sendSynthNoteRanges(id, el);
+            updateHueRuler(el);
             updateNoteRangeInfo(id);
         });
     });
@@ -788,6 +892,7 @@ export function createSynthElement(id, cfg = null) {
         if (!scale) return;
         invoke('set_synth_scale', { id, scale, root })
             .catch(err => console.error('Error in set_synth_scale:', err));
+        updateHueRuler(el);
         updateNoteRangeInfo(id);
     };
     scaleSelects.forEach(sel => sel.addEventListener('change', () => {
@@ -1133,6 +1238,7 @@ export function createSynthElement(id, cfg = null) {
     // ranges and scale selects are all initialized.
     el.querySelector('.synth-info-toggle').addEventListener('click', toggleSynthInfoCollapsed);
     applySynthInfoCollapsed(el);
+    updateHueRuler(el);
     updateNoteRangeInfo(el);
 
     return el;

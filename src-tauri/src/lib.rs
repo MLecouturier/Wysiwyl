@@ -132,6 +132,7 @@ pub fn run() {
             synth::set_synth_accent,
             synth::set_synth_mode,
             synth::set_synth_hue_shift,
+            synth::set_synth_note_mapping,
             synth::set_synth_note_lengths,
             synth::set_synth_note_length_reversed,
             synth::set_synth_note_length_ternary,

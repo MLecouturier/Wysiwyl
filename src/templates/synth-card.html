@@ -194,6 +194,17 @@
                 <span class="synth-section-title" data-i18n="synth.hueShift" data-i18n-title="synth.hueShift"></span>
                 <span class="synth-section-value hue-shift-val">0°</span>
                 <div class="flex-fill"></div>
+                <div class="synth-note-mapping synth-mono-only" role="group" data-i18n-title="synth.noteMapping" data-i18n-aria-label="synth.noteMapping">
+                    <button class="synth-note-mapping-btn active" type="button" data-mapping="linear" aria-pressed="true" data-i18n-title="synth.noteMappingOff" data-i18n-aria-label="synth.noteMappingOff">
+                        <span class="material-symbols-outlined" aria-hidden="true">linear_scale</span>
+                    </button>
+                    <button class="synth-note-mapping-btn" type="button" data-mapping="sectors_ascending" aria-pressed="false" data-i18n-title="synth.noteMappingAscending" data-i18n-aria-label="synth.noteMappingAscending">
+                        <span class="material-symbols-outlined" aria-hidden="true">stairs_2</span>
+                    </button>
+                    <button class="synth-note-mapping-btn" type="button" data-mapping="sectors_descending" aria-pressed="false" data-i18n-title="synth.noteMappingDescending" data-i18n-aria-label="synth.noteMappingDescending">
+                        <span class="material-symbols-outlined" aria-hidden="true">stairs_2</span>
+                    </button>
+                </div>
                 <button type="button" class="lfo-assign-btn synth-lfo-assign"></button>
             </div>
             <div class="synth-section-body">
@@ -201,6 +212,7 @@
                     <input type="range" class="synth-hue-shift gradient-hue" min="0" max="360" value="0" step="1" />
                     <span class="lfo-ghost hidden"></span>
                 </span>
+                <div class="hue-ruler hidden" aria-hidden="true"></div>
             </div>
             <div class="synth-section-header">
                 <span class="synth-section-title" data-i18n="synth.noteRangeTitle"></span>

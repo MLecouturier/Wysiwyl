@@ -506,8 +506,113 @@ $synth-title-width: 16rem;
 }
 
 // --------------------------------------------------------------------------
-// Voices: mode, note ranges, R/G/B channels
+// Hue mapping, voices: mode, note ranges, R/G/B channels
 // --------------------------------------------------------------------------
+// Monophonic hue -> note mapping (Off | sectors low -> high | sectors high
+// -> low): a compact segmented control in the hue-shift header, same look as
+// the launch-quantization group of the synth list.
+.synth-note-mapping {
+    display: flex;
+    flex-shrink: 0;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    overflow: hidden;
+}
+
+.synth-note-mapping-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.75rem;
+    height: 1.75rem;
+    padding: 0 .25rem;
+    border: none;
+    border-left: 1px solid $color-border;
+    background: none;
+    color: $color-text-secondary;
+    cursor: pointer;
+    transition: background-color $transition-fast, color $transition-fast;
+
+    &:first-child { border-left: none; }
+
+    &:hover { color: $color-text-primary; }
+
+    &.active {
+        background-color: $color-accent;
+        color: #fff;
+    }
+
+    .material-symbols-outlined { font-size: 1.05rem; }
+
+    // Same icon as the ascending segment, mirrored for the descending one.
+    &[data-mapping="sectors_descending"] .material-symbols-outlined {
+        transform: scaleX(-1);
+    }
+}
+
+// Rulers under the hue-shift gradient: the sector boundaries/notes in the
+// sector modes, or the selected note ranges in the linear mode, each
+// occupying its share of the track. The gradient is anchored on the thumb,
+// so a track position represents the shifted hue: the rulers stay in place
+// while the colours slide underneath when the shift moves.
+.hue-ruler {
+    position: relative;
+    flex: 1 0 100%;
+    height: .85rem;
+    margin-top: -.2rem;
+    overflow: hidden;
+}
+
+.hue-sector-tick {
+    position: absolute;
+    top: 0;
+    width: 1px;
+    height: .3rem;
+    background-color: $color-border;
+    transform: translateX(-50%);
+}
+
+.hue-sector-label {
+    position: absolute;
+    top: .24rem;
+    font-size: .55rem;
+    line-height: 1;
+    color: $color-text-muted;
+    white-space: nowrap;
+    transform: translateX(-50%);
+}
+
+// Linear mapping: one translucent block per selected range, bordered to show
+// its bounds, with the low note value at its left edge and the high note
+// value at its right edge.
+.hue-range-segment {
+    position: absolute;
+    top: 0;
+    height: .3rem;
+    box-sizing: border-box;
+    background-color: rgba($color-accent, .28);
+    border-left: 1px solid $color-border;
+    border-right: 1px solid $color-border;
+}
+
+.hue-range-label {
+    position: absolute;
+    top: .24rem;
+    font-size: .55rem;
+    line-height: 1;
+    color: $color-text-muted;
+    white-space: nowrap;
+}
+
+.hue-range-label-low { left: .15rem; }
+.hue-range-label-high { right: .15rem; }
+
+// A one-note range has no two distinct bounds: centre its single value.
+.hue-range-label-single {
+    left: 50%;
+    transform: translateX(-50%);
+}
+
 // Segmented monophonic/polyphonic control: the look comes from the
 // shared .toggle-btn, this rule only handles the layout
 .synth-mode-btn { flex-grow: 1; }

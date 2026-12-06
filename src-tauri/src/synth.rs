@@ -5,7 +5,7 @@ use crate::metronome::{remapped_cursor, MetronomeState};
 use crate::midi::VolumeEvent;
 use crate::state::{
     normalize_note_lengths, normalize_tempo_ratio, AccentLevel, ImageState, LaunchQuantize,
-    MidiState, NoteLength, ProgramState, ReadingDirection, Scale, Synth, SynthMode,
+    MidiState, NoteLength, NoteMapping, ProgramState, ReadingDirection, Scale, Synth, SynthMode,
     SynthPlaybackState, SynthState, SynthStateEvent, SynthView, Zone,
 };
 use crate::zone::normalize_zones;
@@ -1057,6 +1057,24 @@ pub fn set_synth_hue_shift(
     }
 }
 
+/// Sets the monophonic hue-to-note mapping: the historical linear sweep, or
+/// the sector mapping with its octaves ascending or descending.
+#[tauri::command]
+pub fn set_synth_note_mapping(
+    id: u32,
+    mapping: NoteMapping,
+    state: State<SynthState>,
+) -> Result<(), AppError> {
+    let mut synths = state.synths.lock_safe();
+    match synths.get_mut(&id) {
+        Some(synth) => {
+            synth.config.note_mapping = mapping;
+            Ok(())
+        }
+        None => Err(synth_not_found(id)),
+    }
+}
+
 #[tauri::command]
 pub fn set_synth_channel_enabled(
     id: u32,
@@ -1635,6 +1653,7 @@ mod tests {
             src.config.mode = SynthMode::Polyphonic;
             src.config.volume = 64;
             src.config.hue_shift = 200;
+            src.config.note_mapping = NoteMapping::SectorsDescending;
             src.config.midi_port = 3;
             src.config.channel = 5;
         }
@@ -1656,6 +1675,7 @@ mod tests {
         assert!(matches!(dst.config.mode, SynthMode::Polyphonic));
         assert_eq!(dst.config.volume, 64);
         assert_eq!(dst.config.hue_shift, 200);
+        assert_eq!(dst.config.note_mapping, NoteMapping::SectorsDescending);
         // Routing preserved on the target
         assert_eq!(dst.config.midi_port, 9);
         assert_eq!(dst.config.channel, 2);

@@ -1096,6 +1096,18 @@ mod tests {
         );
     }
 
+    /// A session saved before the sector mapping existed has no
+    /// `note_mapping` key: the flattened SynthConfig defaults it to Linear.
+    #[test]
+    fn session_synth_without_note_mapping_defaults_to_linear() {
+        let json = r##"{"id":1,"name":null,"color":"#3498db","zones":[]}"##;
+        let restored: SessionSynth = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            restored.settings.note_mapping,
+            crate::state::NoteMapping::Linear
+        );
+    }
+
     /// Round-trip check: a synth's full parameter set survives a
     /// save → file → load cycle.
     #[test]
@@ -1115,6 +1127,7 @@ mod tests {
         synth.config.velocity_relative = false;
         synth.config.volume = 55;
         synth.config.hue_shift = 180;
+        synth.config.note_mapping = crate::state::NoteMapping::SectorsAscending;
         synth.config.channel_enabled = [true, false, true];
         synth.config.note_lengths = vec![NoteLength::Whole, NoteLength::Eighth];
         synth.config.note_length_reversed = true;
@@ -1176,6 +1189,7 @@ mod tests {
         assert_eq!(s.config.velocity_relative, synth.config.velocity_relative);
         assert_eq!(s.config.volume, synth.config.volume);
         assert_eq!(s.config.hue_shift, synth.config.hue_shift);
+        assert_eq!(s.config.note_mapping, synth.config.note_mapping);
         assert_eq!(s.config.channel_enabled, synth.config.channel_enabled);
         assert_eq!(s.config.note_lengths, synth.config.note_lengths);
         assert_eq!(

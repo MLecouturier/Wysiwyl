@@ -50,7 +50,7 @@ import {
     setSynthControlsLocked, startSynthsPlayback, stopSynthPlayback,
     renumberSynthIds, configureSynthCards,
     toggleSynthMute, cancelTransientTools, setActiveSynth, clearActiveSynth,
-    refreshAccentGrids, refreshMidiPortSelects,
+    refreshAccentGrids, refreshMidiPortSelects, updateHueRuler,
 } from './synth/cards.js';
 import { initSynthMenu } from './synth/menu.js';
 import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
@@ -150,6 +150,7 @@ function applyConfig(config, { syncScales = false } = {}) {
         refreshScaleSelects(el);
         if (syncScales) syncSynthScaleWithConfig(el);
         updateNoteRangeInfo(Number(el.dataset.synthId));
+        updateHueRuler(el);
     });
     // Global time signature: persisted by the backend, applied live. The
     // cards created before the config arrived are re-rendered for it, and

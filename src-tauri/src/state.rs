@@ -14,6 +14,23 @@ pub enum SynthMode {
     Polyphonic,
 }
 
+/// Mapping of the hue to the monophonic note. `Linear` is the historical
+/// behaviour: the hue is rescaled continuously across the allowed range.
+/// The sector modes split the hue circle into one equal sector per scale
+/// degree (starting on the tonic) and pick the successive octaves of that
+/// degree inside each sector, low to high or high to low.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteMapping {
+    /// Historical mapping: the pitch rises continuously across the range.
+    #[default]
+    Linear,
+    /// One sector per scale degree; octaves ascend with the hue.
+    SectorsAscending,
+    /// One sector per scale degree; octaves descend with the hue.
+    SectorsDescending,
+}
+
 /// Launch quantization of the synthesizers: a single global setting (never
 /// per synth) deciding when a synth that has just been started plays its
 /// first pixel. `Off` starts at once, `Beat` waits for the next beat of the
@@ -672,6 +689,7 @@ pub struct SynthConfig {
     pub velocity_relative: bool, // true: saturation rescaled onto [min, max]
     pub volume: u8,       // channel volume as a raw MIDI value, sent as CC 7
     pub hue_shift: u16,   // hue shift in degrees (0-360), monophonic mode
+    pub note_mapping: NoteMapping, // hue -> note mapping, monophonic mode
     pub channel_enabled: [bool; 3], // R, G, B enabled/disabled, polyphonic mode
     pub note_lengths: Vec<NoteLength>, // enabled lengths; empty = all quarter notes
     pub note_length_reversed: bool, // flip the brightness->length mapping direction
@@ -742,6 +760,7 @@ impl Default for SynthConfig {
             velocity_relative: true,
             volume: 127,
             hue_shift: 0,
+            note_mapping: NoteMapping::Linear,
             channel_enabled: [true, true, true],
             note_lengths: vec![NoteLength::Quarter],
             note_length_reversed: false,
@@ -973,6 +992,16 @@ mod tests {
             vec![0, 2, 4, 5, 7, 9, 11]
         );
         assert!(builtin_scale("unknown").is_none());
+    }
+
+    #[test]
+    fn synth_config_defaults_missing_note_mapping_to_linear() {
+        // Sessions and config files written before the sector mapping existed
+        // have no `note_mapping` key: serde's struct-level default keeps the
+        // historical linear mapping.
+        let config: SynthConfig = serde_json::from_str(r#"{"hue_shift": 45}"#).unwrap();
+        assert_eq!(config.note_mapping, NoteMapping::Linear);
+        assert_eq!(config.hue_shift, 45);
     }
 
     #[test]

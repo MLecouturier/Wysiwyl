@@ -11,6 +11,7 @@ import {
     setScales, getScales, scaleOptionsHtml,
     mergedNoteRanges, countScaleNotes,
     pixelHue, rescaleIntoRange, allowedPitches, snapToAllowed, effectiveNoteForPixel,
+    hueSectors, sectorNoteForHue, linearRangeSegments,
 } from '../src/js/synth/model.js';
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -222,4 +223,134 @@ test('effectiveNoteForPixel rescales then snaps for a scale', () => {
     assert.equal(effectiveNoteForPixel(1, MAJOR, 0, BOUNDS, [true, false, false]), 47);
     // major from C#, 21 (A) is not a degree: snaps up to the nearest (22, A#)
     assert.equal(effectiveNoteForPixel(0, MAJOR, 1, BOUNDS, [true, false, false]), 22);
+});
+
+const ALL = [false, false, false];
+
+test('hueSectors starts on the tonic and follows the scale', () => {
+    const sectors = hueSectors(MAJOR, 0);
+    assert.equal(sectors.length, 7);
+    assert.deepEqual(sectors.map(s => s.pitchClass), [0, 2, 4, 5, 7, 9, 11]);
+    assert.equal(sectors[0].start, 0);
+    assert.equal(sectors[0].end, 360 / 7);
+    assert.equal(sectors[6].end, 360);
+
+    // Every sector's centre plays its own degree.
+    for (const sector of sectors) {
+        const hue = (sector.start + sector.end) / 2;
+        assert.equal(
+            sectorNoteForHue(hue, MAJOR, 0, BOUNDS, ALL) % 12,
+            sector.pitchClass,
+        );
+    }
+
+    // Tonic other than C: sector 0 is that pitch class.
+    assert.deepEqual(
+        hueSectors(MAJOR, 9).map(s => s.pitchClass),
+        [9, 11, 1, 2, 4, 6, 8],
+    );
+});
+
+test('hueSectors gives one equal sector per chromatic semitone', () => {
+    const sectors = hueSectors(CHROMATIC_NOTES, 0);
+    assert.equal(sectors.length, 12);
+    assert.deepEqual(sectors.map(s => s.pitchClass), CHROMATIC_NOTES);
+    assert.equal(sectors[0].start, 0);
+    assert.equal(sectors[0].end, 30);
+    assert.equal(sectors[11].start, 330);
+    assert.equal(sectors[11].end, 360);
+});
+
+test('linearRangeSegments covers the whole track with the selected ranges', () => {
+    // No filter: the linear mapping walks the full 0–127 range.
+    assert.deepEqual(linearRangeSegments(BOUNDS, ALL), [
+        { lo: 0, hi: 127, start: 0, end: 1 },
+    ]);
+    // A single filter fills the whole track.
+    assert.deepEqual(linearRangeSegments(BOUNDS, [true, false, false]), [
+        { lo: 21, hi: 47, start: 0, end: 1 },
+    ]);
+    // Adjacent filters are merged into one segment.
+    assert.deepEqual(linearRangeSegments(BOUNDS, [true, true, false]), [
+        { lo: 21, hi: 71, start: 0, end: 1 },
+    ]);
+});
+
+test('linearRangeSegments shares the track by note count', () => {
+    const segments = linearRangeSegments(BOUNDS, [true, false, true]);
+    assert.equal(segments.length, 2);
+    // Bass 21–47 = 27 notes, treble 72–108 = 37 notes (64 total).
+    assert.deepEqual(segments[0], { lo: 21, hi: 47, start: 0, end: 27 / 64 });
+    assert.deepEqual(segments[1], { lo: 72, hi: 108, start: 27 / 64, end: 1 });
+    assert.equal(segments[1].start, segments[0].end);
+});
+
+test('linearRangeSegments follows custom bounds and narrow ranges', () => {
+    const bounds = [[60, 60], [61, 64], [65, 67]];
+    // The first two bounds are adjacent: one merged 60–64 segment.
+    assert.deepEqual(linearRangeSegments(bounds, [true, true, false]), [
+        { lo: 60, hi: 64, start: 0, end: 1 },
+    ]);
+    // Disjoint: 1 note + 3 notes → quarter/eighth shares.
+    const segments = linearRangeSegments(bounds, [true, false, true]);
+    assert.equal(segments.length, 2);
+    assert.equal(segments[0].end, 1 / 4);
+    assert.equal(segments[1].start, 1 / 4);
+    assert.equal(segments[1].end, 1);
+});
+
+test('the chromatic C sector only plays C, octaves ascending', () => {
+    for (let i = 0; i <= 299; i++) {
+        const note = sectorNoteForHue(i / 10, CHROMATIC_NOTES, 0, BOUNDS, ALL);
+        assert.equal(note % 12, 0, `hue ${i / 10} must stay on C`);
+    }
+    assert.equal(sectorNoteForHue(0, CHROMATIC_NOTES, 0, BOUNDS, ALL), 0);
+    assert.equal(sectorNoteForHue(15, CHROMATIC_NOTES, 0, BOUNDS, ALL), 60);
+    assert.equal(sectorNoteForHue(29.9, CHROMATIC_NOTES, 0, BOUNDS, ALL), 120);
+
+    const notes = Array.from({ length: 300 }, (_, i) =>
+        sectorNoteForHue(i / 10, CHROMATIC_NOTES, 0, BOUNDS, ALL));
+    for (let i = 1; i < notes.length; i++) {
+        assert.ok(notes[i] >= notes[i - 1], `octaves must ascend at index ${i}`);
+    }
+});
+
+test('the descending sector mapping reverses the octaves', () => {
+    assert.equal(sectorNoteForHue(0, CHROMATIC_NOTES, 0, BOUNDS, ALL, true), 120);
+    assert.equal(sectorNoteForHue(15, CHROMATIC_NOTES, 0, BOUNDS, ALL, true), 60);
+    assert.equal(sectorNoteForHue(29.9, CHROMATIC_NOTES, 0, BOUNDS, ALL, true), 0);
+});
+
+test('a single or absent occurrence is handled', () => {
+    const bounds = [[24, 24], [0, 0], [0, 0]];
+    const toggles = [true, false, false];
+    // Only C2 is in range: K = 1, direction has no effect.
+    assert.equal(sectorNoteForHue(0, CHROMATIC_NOTES, 0, bounds, toggles), 24);
+    assert.equal(sectorNoteForHue(29.9, CHROMATIC_NOTES, 0, bounds, toggles), 24);
+    assert.equal(sectorNoteForHue(0, CHROMATIC_NOTES, 0, bounds, toggles, true), 24);
+    assert.equal(sectorNoteForHue(29.9, CHROMATIC_NOTES, 0, bounds, toggles, true), 24);
+
+    // 45° is in the C# sector, absent from the range: linear fallback.
+    assert.equal(
+        sectorNoteForHue(45, CHROMATIC_NOTES, 0, bounds, toggles),
+        effectiveNoteForPixel(45 / 360, CHROMATIC_NOTES, 0, bounds, toggles),
+    );
+});
+
+test('hue 360 folds back to zero and the hue shift moves the sectors', () => {
+    assert.equal(
+        sectorNoteForHue(360, CHROMATIC_NOTES, 0, BOUNDS, ALL),
+        sectorNoteForHue(0, CHROMATIC_NOTES, 0, BOUNDS, ALL),
+    );
+    // A red pixel shifted by 30° lands in the C# sector.
+    assert.equal(sectorNoteForHue((0 + 30) % 360, CHROMATIC_NOTES, 0, BOUNDS, ALL) % 12, 1);
+});
+
+test('sector notes stay in the range and the scale', () => {
+    for (let hue = 0; hue < 360; hue++) {
+        const note = sectorNoteForHue(hue, MAJOR, 9, BOUNDS, [true, false, false]);
+        assert.ok(note >= 21 && note <= 47, `out of range: ${note}`);
+        const rel = (((note - 9) % 12) + 12) % 12;
+        assert.ok(MAJOR.includes(rel), `not in A major: ${note}`);
+    }
 });

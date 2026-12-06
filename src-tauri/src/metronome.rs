@@ -15,8 +15,8 @@ use crate::locks::MutexExt;
 use crate::midi;
 use crate::state::{
     AccentLevel, AccentLevels, CachedSequence, ImageState, LaunchQuantize, MidiState, NoteLength,
-    ReadingDirection, RowRun, Synth, SynthConfig, SynthMode, SynthPlaybackState, SynthState,
-    SynthStateEvent, TimeSignature, Zone,
+    NoteMapping, ReadingDirection, RowRun, Scale, Synth, SynthConfig, SynthMode,
+    SynthPlaybackState, SynthState, SynthStateEvent, TimeSignature, Zone,
 };
 
 // ---------------------------------------------------------------------------
@@ -261,16 +261,11 @@ fn process_monophonic(
     let hue = pixel_hue(r, g, b);
     let shifted_hue = (hue + synth.config.hue_shift as f32) % 360.0;
     let raw_note = hue_to_midi_note(shifted_hue);
-    // Rescale the hue proportionally across the enabled MIDI range filters,
-    // then quantize to the synth's scale: the pitch rises gradually from
-    // the low to the high bound of the allowed range as the hue increases,
-    // landing only on scale degrees.
-    let effective_note = effective_note_for(
-        synth,
-        shifted_hue / 360.0,
-        note_range_bounds,
-        &synth.config.mono_note_range,
-    );
+    // Rescale the hue proportionally across the enabled MIDI range filters
+    // (the historical mapping), or use the sector mapping: both end with the
+    // synth's scale quantization when it is not chromatic.
+    let effective_note =
+        mono_note_for(synth, hue, note_range_bounds, &synth.config.mono_note_range);
 
     let in_range = !manual_mute;
 
@@ -1527,6 +1522,120 @@ fn effective_note_for(
         note
     } else {
         snap_to_allowed(note, &allowed_pitches(synth, bounds, toggles))
+    }
+}
+
+/// One equal-sized hue sector of the monophonic sector mapping: the pitch
+/// class it plays and its angular bounds in shifted hue degrees
+/// (`start <= hue < end`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HueSector {
+    pub pitch_class: u8,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// Splits the hue circle (after the hue shift) into one equal sector per
+/// scale degree: sector 0 starts on the tonic, then the degrees follow in
+/// ascending order (`scale.notes + root`, modulo 12). An empty scale has no
+/// sector (defensive: sanitized scales always hold at least one note).
+fn hue_sectors(scale: &Scale, root: u8) -> Vec<HueSector> {
+    let count = scale.notes.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    let width = 360.0 / count as f64;
+    scale
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(i, &offset)| HueSector {
+            pitch_class: ((root as u16 + offset as u16) % 12) as u8,
+            start: i as f64 * width,
+            end: (i as f64 + 1.0) * width,
+        })
+        .collect()
+}
+
+/// Locates a shifted hue on the sector ruler: returns the sector index and
+/// the relative position `p` in `[0, 1[` inside it. 360° folds back to 0°.
+fn sector_position(hue: f64, sectors: &[HueSector]) -> Option<(usize, f64)> {
+    if sectors.is_empty() {
+        return None;
+    }
+    let hue = hue.rem_euclid(360.0);
+    let index = sectors
+        .iter()
+        .position(|sector| hue < sector.end)
+        .unwrap_or(sectors.len() - 1);
+    let sector = sectors[index];
+    let span = sector.end - sector.start;
+    let p = if span > 0.0 {
+        ((hue - sector.start) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Some((index, p))
+}
+
+/// Every MIDI pitch of one class within the merged enabled ranges, ascending.
+/// No filter enabled = full 0–127, like the linear mapping.
+fn pitches_of_class(pc: u8, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<u8> {
+    let mut ranges = merged_note_ranges(bounds, toggles);
+    if ranges.is_empty() {
+        ranges.push((0, 127));
+    }
+    let mut out = Vec::new();
+    for (lo, hi) in ranges {
+        for note in lo..=hi {
+            if note % 12 == pc {
+                out.push(note);
+            }
+        }
+    }
+    out
+}
+
+/// Sector mapping of a shifted hue: the sector picks the scale degree, then
+/// the position inside the sector picks one of its octaves within the range.
+/// K = 0 (the pitch class has no occurrence in range) falls back to the
+/// linear mapping for the same hue, i.e. the nearest allowed pitch.
+fn sector_note_for(
+    synth: &Synth,
+    shifted_hue: f32,
+    bounds: &[(u8, u8); 3],
+    toggles: &[bool; 3],
+    descending: bool,
+) -> u8 {
+    let sectors = hue_sectors(&synth.config.scale, synth.config.scale_root);
+    let Some((index, p)) = sector_position(shifted_hue as f64, &sectors) else {
+        return effective_note_for(synth, shifted_hue / 360.0, bounds, toggles);
+    };
+    let pitches = pitches_of_class(sectors[index].pitch_class, bounds, toggles);
+    if pitches.is_empty() {
+        return effective_note_for(synth, shifted_hue / 360.0, bounds, toggles);
+    }
+    let k = pitches.len();
+    let rank = ((p * k as f64).floor() as usize).min(k - 1);
+    if descending {
+        pitches[k - 1 - rank]
+    } else {
+        pitches[rank]
+    }
+}
+
+/// Monophonic pitch of a raw pixel hue: applies the hue shift, then the
+/// configured mapping (linear by default).
+fn mono_note_for(synth: &Synth, hue: f32, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> u8 {
+    let shifted_hue = (hue + synth.config.hue_shift as f32) % 360.0;
+    match synth.config.note_mapping {
+        NoteMapping::Linear => effective_note_for(synth, shifted_hue / 360.0, bounds, toggles),
+        NoteMapping::SectorsAscending => {
+            sector_note_for(synth, shifted_hue, bounds, toggles, false)
+        }
+        NoteMapping::SectorsDescending => {
+            sector_note_for(synth, shifted_hue, bounds, toggles, true)
+        }
     }
 }
 
@@ -3074,6 +3183,139 @@ mod tests {
             assert_eq!(
                 effective_note_for(&synth, normalized, &BOUNDS, &toggles),
                 rescale_into_range(normalized, &BOUNDS, &toggles),
+            );
+        }
+    }
+
+    #[test]
+    fn hue_sectors_start_on_the_tonic_and_follow_the_scale() {
+        let synth = scaled_synth(builtin("major"), 0);
+        let sectors = hue_sectors(&synth.config.scale, synth.config.scale_root);
+        assert_eq!(sectors.len(), 7);
+        let classes: Vec<u8> = sectors.iter().map(|s| s.pitch_class).collect();
+        assert_eq!(classes, vec![0, 2, 4, 5, 7, 9, 11]);
+        assert!(sectors[0].start.abs() < 1e-9);
+        assert!((sectors[0].end - 360.0 / 7.0).abs() < 1e-9);
+        assert!((sectors[6].end - 360.0).abs() < 1e-9);
+
+        // Every sector's centre plays its own degree.
+        let mut synth = scaled_synth(builtin("major"), 0);
+        synth.config.note_mapping = NoteMapping::SectorsAscending;
+        for sector in &sectors {
+            let hue = ((sector.start + sector.end) / 2.0) as f32;
+            let note = mono_note_for(&synth, hue, &BOUNDS, &[false; 3]);
+            assert_eq!(note % 12, sector.pitch_class, "sector centre {hue}°");
+        }
+
+        // A non-C tonic moves sector 0 to that pitch class.
+        let synth = scaled_synth(builtin("major"), 9);
+        let classes: Vec<u8> = hue_sectors(&synth.config.scale, synth.config.scale_root)
+            .iter()
+            .map(|s| s.pitch_class)
+            .collect();
+        assert_eq!(classes, vec![9, 11, 1, 2, 4, 6, 8]);
+    }
+
+    #[test]
+    fn chromatic_sector_zero_plays_only_c_octaves_ascending() {
+        let mut synth = scaled_synth(builtin("chromatic"), 0);
+        synth.config.note_mapping = NoteMapping::SectorsAscending;
+        let toggles = [false; 3];
+
+        // 12 sectors of 30°; sector 0 only plays C, from the lowest to the
+        // highest octave as the hue rises.
+        for i in 0..=299 {
+            let hue = i as f32 / 10.0;
+            let note = mono_note_for(&synth, hue, &BOUNDS, &toggles);
+            assert_eq!(note % 12, 0, "hue {hue} must stay on C");
+        }
+        assert_eq!(mono_note_for(&synth, 0.0, &BOUNDS, &toggles), 0);
+        assert_eq!(mono_note_for(&synth, 15.0, &BOUNDS, &toggles), 60);
+        assert_eq!(mono_note_for(&synth, 29.9, &BOUNDS, &toggles), 120);
+
+        // Octaves are monotonic inside the sector.
+        let notes: Vec<u8> = (0..=299)
+            .map(|i| mono_note_for(&synth, i as f32 / 10.0, &BOUNDS, &toggles))
+            .collect();
+        for pair in notes.windows(2) {
+            assert!(pair[1] >= pair[0], "octaves must ascend: {pair:?}");
+        }
+    }
+
+    #[test]
+    fn sector_mapping_descending_reverses_the_octaves() {
+        let mut synth = scaled_synth(builtin("chromatic"), 0);
+        synth.config.note_mapping = NoteMapping::SectorsDescending;
+        let toggles = [false; 3];
+
+        assert_eq!(mono_note_for(&synth, 0.0, &BOUNDS, &toggles), 120);
+        assert_eq!(mono_note_for(&synth, 15.0, &BOUNDS, &toggles), 60);
+        assert_eq!(mono_note_for(&synth, 29.9, &BOUNDS, &toggles), 0);
+    }
+
+    #[test]
+    fn sector_mapping_handles_a_single_or_absent_occurrence() {
+        // Only C2 (24) is allowed: C has K = 1 (direction has no effect),
+        // every other class has K = 0 and falls back to the linear mapping.
+        let bounds = [(24, 24), (0, 0), (0, 0)];
+        let toggles = [true, false, false];
+        let mut synth = scaled_synth(builtin("chromatic"), 0);
+        synth.config.note_mapping = NoteMapping::SectorsAscending;
+        assert_eq!(mono_note_for(&synth, 0.0, &bounds, &toggles), 24);
+        assert_eq!(mono_note_for(&synth, 29.9, &bounds, &toggles), 24);
+        synth.config.note_mapping = NoteMapping::SectorsDescending;
+        assert_eq!(mono_note_for(&synth, 0.0, &bounds, &toggles), 24);
+        assert_eq!(mono_note_for(&synth, 29.9, &bounds, &toggles), 24);
+
+        // 45° is in the C# sector, absent from the range: same result as the
+        // linear mapping for that hue (the nearest allowed pitch).
+        synth.config.note_mapping = NoteMapping::SectorsAscending;
+        assert_eq!(
+            mono_note_for(&synth, 45.0, &bounds, &toggles),
+            effective_note_for(&synth, 45.0 / 360.0, &bounds, &toggles),
+        );
+    }
+
+    #[test]
+    fn hue_360_folds_back_to_zero_and_hue_shift_moves_sectors() {
+        let mut synth = scaled_synth(builtin("chromatic"), 0);
+        synth.config.note_mapping = NoteMapping::SectorsAscending;
+        let toggles = [false; 3];
+        assert_eq!(
+            mono_note_for(&synth, 360.0, &BOUNDS, &toggles),
+            mono_note_for(&synth, 0.0, &BOUNDS, &toggles),
+        );
+
+        // A 30° shift moves a red pixel into the C# sector.
+        synth.config.hue_shift = 30;
+        assert_eq!(mono_note_for(&synth, 0.0, &BOUNDS, &toggles) % 12, 1);
+    }
+
+    #[test]
+    fn linear_mapping_is_the_default_and_unchanged() {
+        let synth = scaled_synth(builtin("major"), 0);
+        assert_eq!(synth.config.note_mapping, NoteMapping::Linear);
+        let toggles = [true, false, true];
+        for hue in [0.0, 15.0, 180.0, 359.0] {
+            assert_eq!(
+                mono_note_for(&synth, hue, &BOUNDS, &toggles),
+                effective_note_for(&synth, hue / 360.0, &BOUNDS, &toggles),
+            );
+        }
+    }
+
+    #[test]
+    fn sector_notes_stay_in_the_range_and_the_scale() {
+        let mut synth = scaled_synth(builtin("major"), 9);
+        synth.config.note_mapping = NoteMapping::SectorsAscending;
+        let toggles = [true, false, false]; // bass only: 21–47
+        for i in 0..360 {
+            let note = mono_note_for(&synth, i as f32, &BOUNDS, &toggles);
+            assert!((21..=47).contains(&note), "out of range: {note}");
+            let rel = (note as i16 - 9).rem_euclid(12) as u8;
+            assert!(
+                [0, 2, 4, 5, 7, 9, 11].contains(&rel),
+                "not in A major: {note}"
             );
         }
     }

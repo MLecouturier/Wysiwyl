@@ -243,6 +243,31 @@ export function countScaleNotes(ranges, notes, root) {
     return count;
 }
 
+// Hue spans of the selected note ranges in the linear mapping: the hue is
+// rescaled across the concatenation of the merged enabled ranges, so each
+// range occupies a share of the track proportional to its number of MIDI
+// notes. Returns [{ lo, hi, start, end }] with start/end normalized to
+// [0,1]. With no filter enabled the full 0-127 range is used (one segment).
+export function linearRangeSegments(bounds, toggles) {
+    let ranges = mergedNoteRanges(bounds, toggles);
+    if (ranges.length === 0) ranges = [[0, 127]];
+    const counts = ranges.map(([lo, hi]) => hi - lo + 1);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    const segments = [];
+    let offset = 0;
+    ranges.forEach(([lo, hi], i) => {
+        const count = counts[i];
+        segments.push({
+            lo,
+            hi,
+            start: offset / total,
+            end: (offset + count) / total,
+        });
+        offset += count;
+    });
+    return segments;
+}
+
 // Pixel → note derivation, mirroring the backend (metronome.rs) so the
 // front-end can preview the note of any pixel without an IPC round-trip
 // (used by the hover note mode). The order of operations is the backend's:
@@ -342,6 +367,75 @@ export function effectiveNoteForPixel(normalized, notes, root, bounds, toggles) 
     return snapToAllowed(note, allowedPitches(notes, root, bounds, toggles));
 }
 
+// Sector mapping: the hue circle is split into one equal sector per scale
+// degree, starting on the tonic and following the scale in ascending order
+// (mirrors the backend's hue_sectors). Each sector carries its pitch class
+// and its angular bounds in shifted hue degrees, [start, end).
+export function hueSectors(notes, root) {
+    const intervals = Array.isArray(notes) ? notes : [];
+    if (intervals.length === 0) return [];
+    const count = intervals.length;
+    const width = 360 / count;
+    const rootPc = (((Number(root) % 12) + 12) % 12);
+    return intervals.map((offset, i) => ({
+        pitchClass: (rootPc + Number(offset)) % 12,
+        start: i * width,
+        end: (i + 1) * width,
+    }));
+}
+
+// Locates a hue on the sector ruler: the sector index and the relative
+// position p in [0, 1] inside it. 360° folds back to 0°.
+function sectorPosition(hue, sectors) {
+    if (sectors.length === 0) return null;
+    const wrapped = ((hue % 360) + 360) % 360;
+    let index = sectors.findIndex(sector => wrapped < sector.end);
+    if (index < 0) index = sectors.length - 1;
+    const sector = sectors[index];
+    const span = sector.end - sector.start;
+    const p = span > 0 ? Math.min(1, Math.max(0, (wrapped - sector.start) / span)) : 0;
+    return { index, p };
+}
+
+// Every pitch of one class within the merged enabled ranges, ascending.
+// No filter enabled = full 0-127, like the linear mapping.
+function pitchesOfClass(pitchClass, bounds, toggles) {
+    let ranges = mergedNoteRanges(bounds, toggles);
+    if (ranges.length === 0) ranges = [[0, 127]];
+    const out = [];
+    for (const [lo, hi] of ranges) {
+        for (let note = lo; note <= hi; note++) {
+            if (note % 12 === pitchClass) out.push(note);
+        }
+    }
+    return out;
+}
+
+// Effective MIDI note of a shifted hue in the sector mapping: the sector
+// picks the scale degree, its relative position picks one of its octaves
+// (ascending or descending). A pitch class absent from the range (K = 0)
+// falls back to the linear mapping for that hue (mirrors sector_note_for).
+export function sectorNoteForHue(hue, notes, root, bounds, toggles, descending = false) {
+    const sectors = hueSectors(notes, root);
+    const position = sectorPosition(hue, sectors);
+    if (!position) return effectiveNoteForPixel(hue / 360, notes, root, bounds, toggles);
+    const pitches = pitchesOfClass(sectors[position.index].pitchClass, bounds, toggles);
+    if (pitches.length === 0) {
+        return effectiveNoteForPixel(hue / 360, notes, root, bounds, toggles);
+    }
+    const k = pitches.length;
+    const rank = Math.min(k - 1, Math.floor(position.p * k));
+    return descending ? pitches[k - 1 - rank] : pitches[rank];
+}
+
+// Hue-to-note mapping selected on a card (linear by default).
+function synthNoteMapping(el) {
+    const mapping = el.querySelector('.synth-note-mapping-btn.active')?.dataset.mapping;
+    return mapping === 'sectors_ascending' || mapping === 'sectors_descending'
+        ? mapping
+        : 'linear';
+}
+
 // Note(s) a synth would play for an arbitrary pixel, read from the live
 // card controls (mode, scale/tonic, hue shift, range toggles, channel
 // enables). Monophonic returns { mode, note }; polyphonic returns
@@ -361,7 +455,11 @@ export function synthNoteForPixel(el, r, g, b) {
         const shift = Number(el.querySelector('.synth-hue-shift')?.value) || 0;
         const shifted = (pixelHue(r, g, b) + shift) % 360;
         const toggles = readToggles(el.querySelector('.synth-mode-panel-mono .synth-note-range'));
-        return { mode: 'monophonic', note: effectiveNoteForPixel(shifted / 360, notes, root, bounds, toggles) };
+        const mapping = synthNoteMapping(el);
+        const note = mapping === 'linear'
+            ? effectiveNoteForPixel(shifted / 360, notes, root, bounds, toggles)
+            : sectorNoteForHue(shifted, notes, root, bounds, toggles, mapping === 'sectors_descending');
+        return { mode: 'monophonic', note };
     }
 
     const groups = el.querySelectorAll('.synth-mode-panel-poly .synth-note-range');

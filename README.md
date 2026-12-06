@@ -32,8 +32,9 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Note lengths** — sixteenth, eighth, quarter, half, whole: the pixel's brightness picks its length; reverse, ternary (triplets), sustained/pizzicato articulation and legato are available.
 - **Timing** — quantize to the master bar (a step is forced on each period start, derived from the time signature) and chance (per-step play probability).
 - **Accent** — per-beat velocity levels (off / weak / normal / strong), multiplied by global values from the config file.
-- **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range.
+- **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range, whose bounds are marked under the hue-shift slider in linear mode.
 - **Scale** — snap the notes to a scale defined in the config file (the 14 built-ins are the defaults), with a selectable tonic (a scale holding all twelve semitones = no quantization).
+- **Sector mapping** — the monophonic hue → note mapping can stay linear (Off) or split the hue circle into one equal sector per scale degree, starting on the tonic; inside a sector the hue plays that degree's octaves low→high or high→low. A sector ruler under the hue-shift slider shows the boundaries and notes. A degree absent from the note range falls back to the linear mapping for that hue.
 - **Velocity** — min–max window, in relative (rescale) or clamp mode.
 - **MIDI** — port, channel (1–16, first free by default), channel volume (CC 7) with mute, and bank/program selection.
 - **Organisation** — color tag, zone-highlight toggle, info panel (pixel, note, ranges), rename (double-click), reorder by drag, copy parameters/zones from another synth, safe removal (click twice), save as default template.
