@@ -151,6 +151,7 @@
     "synthReveal": "Expand the Nth synth",
     "synthToggle": "Play / stop the Nth synth",
     "synthMute": "Mute / unmute the Nth synth",
+    "synthRewind": "Reset the playhead of the Nth synth to zero",
     "sessionSave": "Save the session",
     "sessionOpen": "Open a file (image or session)",
     "undo": "Undo (zones and silences)",

@@ -151,6 +151,7 @@
     "synthReveal": "Déplier le synthé n°N",
     "synthToggle": "Lancer / arrêter le synthé n°N",
     "synthMute": "Couper / rétablir le son du synthé n°N",
+    "synthRewind": "Remettre le curseur du synthé n°N à zéro",
     "sessionSave": "Enregistrer la session",
     "sessionOpen": "Ouvrir un fichier (image ou session)",
     "undo": "Annuler (zones et silences)",

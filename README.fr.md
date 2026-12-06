@@ -85,7 +85,7 @@ Un fichier JSONC — du JSON avec commentaires `//` et `/* */` (ouvert via le bo
 - `undo_depth` — profondeur de l'historique d'annulation des zones/silences.
 
 ### Raccourcis clavier
-Un bouton du pied de page ouvre la liste complète. Principaux : Espace (tout jouer/arrêter), Shift+Espace (panic), 1–8 (déployer un synthé), Ctrl/Cmd+1–8 (lecture/arrêt), Alt+1–8 (mute), Ctrl/Cmd+S / O (sauver / ouvrir un fichier), Ctrl/Cmd+Z / Shift+Z (annuler / rétablir), Ctrl/Cmd+M (projection), Échap (annuler), Entrée (appliquer recadrage/transformation).
+Un bouton du pied de page ouvre la liste complète. Principaux : Espace (tout jouer/arrêter), Shift+Espace (panic), 1–8 (déployer un synthé), Ctrl/Cmd+1–8 (lecture/arrêt), Alt+1–8 (mute), Ctrl/Cmd+Alt+1–8 (retour au début), Ctrl/Cmd+S / O (sauver / ouvrir un fichier), Ctrl/Cmd+Z / Shift+Z (annuler / rétablir), Ctrl/Cmd+M (projection), Échap (annuler), Entrée (appliquer recadrage/transformation).
 
 ### Mises à jour automatiques
 - Vérification silencieuse au démarrage et manuelle depuis le pied de page ; le bouton reçoit une pastille et le titre affiche la nouvelle version.

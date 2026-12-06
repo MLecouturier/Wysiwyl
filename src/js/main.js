@@ -50,7 +50,7 @@ import {
     setSynthControlsLocked, startSynthsPlayback, stopSynthPlayback,
     renumberSynthIds, configureSynthCards,
     toggleSynthMute, cancelTransientTools, setActiveSynth, clearActiveSynth,
-    refreshAccentGrids, refreshMidiPortSelects, updateHueRuler,
+    refreshAccentGrids, refreshMidiPortSelects, updateHueRuler, resetSynthCursor,
 } from './synth/cards.js';
 import { initSynthMenu } from './synth/menu.js';
 import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
@@ -372,10 +372,10 @@ registerEscape(50,
 // pending). Space toggles every synth, Shift+Space is the panic kill switch.
 // Bare 1-8 expand the N-th synth's card (like clicking its tab);
 // Cmd/Ctrl+1-8 toggle its playback from any focus (even a text field);
-// Alt+1-8 mute/unmute it. The digit is resolved by digitIndex (core/
-// shortcuts.js), robust to the keyboard layout and to Option rewriting
-// `event.key`; Space and the bare digits yield to widgets that consume them
-// (see core/focus.js).
+// Alt+1-8 mute/unmute it; Cmd/Ctrl+Alt+1-8 rewind its playhead. The digit
+// is resolved by digitIndex (core/shortcuts.js), robust to the keyboard
+// layout and to Option rewriting `event.key`; Space and the bare digits
+// yield to widgets that consume them (see core/focus.js).
 // Note: Cmd+M would be reserved by a standard macOS menu (minimize) if one
 // is ever added.
 // Adding, changing or removing a shortcut (here, in image/editor.js or a
@@ -434,6 +434,16 @@ registerShortcut({
     run: e => {
         const el = nthSynthBlock(digitIndex(e));
         if (el) toggleSynthMute(Number(el.dataset.synthId));
+    },
+});
+
+// Cmd/Ctrl+Alt+digit: rewind the N-th synth. Not Shift+Cmd+digit, which
+// on AZERTY (digits typed with Shift) cannot be told apart from Cmd+digit.
+registerShortcut({
+    id: 'synth-rewind', match: e => digitIndex(e) > 0, scope: SCOPE.GLOBAL, primary: true, alt: true,
+    run: e => {
+        const el = nthSynthBlock(digitIndex(e));
+        if (el) resetSynthCursor(Number(el.dataset.synthId));
     },
 });
 

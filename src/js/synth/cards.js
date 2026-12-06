@@ -442,6 +442,14 @@ export function refreshMidiPortSelects() {
     });
 }
 
+// Puts a synth's playhead back at the start of its sequence (the card's
+// rewind button, and the Cmd/Ctrl+Alt+1–8 shortcut targeting the Nth
+// synth). Works while the synth is playing: the next tick reads pixel 0.
+export function resetSynthCursor(id) {
+    invoke('reset_synth_cursor', { id })
+        .catch(err => console.error('Error in reset_synth_cursor:', err));
+}
+
 export function createSynthElement(id, cfg = null) {
     const el = getTemplate('synth-card');
     el.dataset.synthId = id;
@@ -675,10 +683,7 @@ export function createSynthElement(id, cfg = null) {
     // Vertical click-and-drag; an empty field starts from program 1.
     attachVerticalDrag(programNumberInput, { min: 1, max: 128, step: 1, defaultValue: 1 });
     updateProgramDisplay(el);
-    el.querySelector('.synth-rewind').addEventListener('click', () => {
-        invoke('reset_synth_cursor', { id })
-            .catch(err => console.error('Error in reset_synth_cursor:', err));
-    });
+    el.querySelector('.synth-rewind').addEventListener('click', () => resetSynthCursor(id));
     el.querySelector('.synth-remove').addEventListener('click', () => onSynthRemoveClick(id, el));
 
     // Color disc (left of the title) → toggle the picker

@@ -85,7 +85,7 @@ A JSONC file — JSON with `//` and `/* */` comments (opened with the gear butto
 - `undo_depth` — depth of the zone/silence undo history.
 
 ### Keyboard Shortcuts
-A footer button opens the full list. Main ones: Space (play/stop all), Shift+Space (panic), 1–8 (reveal a synth), Ctrl/Cmd+1–8 (play/stop), Alt+1–8 (mute), Ctrl/Cmd+S / O (save / open a file), Ctrl/Cmd+Z / Shift+Z (undo / redo), Ctrl/Cmd+M (projection), Esc (cancel), Enter (apply crop/transform).
+A footer button opens the full list. Main ones: Space (play/stop all), Shift+Space (panic), 1–8 (reveal a synth), Ctrl/Cmd+1–8 (play/stop), Alt+1–8 (mute), Ctrl/Cmd+Alt+1–8 (rewind), Ctrl/Cmd+S / O (save / open a file), Ctrl/Cmd+Z / Shift+Z (undo / redo), Ctrl/Cmd+M (projection), Esc (cancel), Enter (apply crop/transform).
 
 ### Automatic Updates
 - Silent check at startup and a manual one from the footer; the button is badged and the title shows the new version.
