@@ -406,6 +406,7 @@ export function populateMidiPortSelect(el, desired) {
         // Port names come from the OS (any local process can create a
         // virtual port with an arbitrary name): built as text nodes, never
         // parsed as HTML
+        let portChange = null;
         if (ports.length === 0) {
             select.replaceChildren(new Option(t('synth.noMidiPort'), '0'));
         } else {
@@ -419,14 +420,20 @@ export function populateMidiPortSelect(el, desired) {
                 const fallback = ports.find(p => p.isVirtual) || ports[0];
                 select.value = String(fallback.index);
                 if (Number.isFinite(target)) {
-                    invoke('set_synth_midi_port', { id: Number(el.dataset.synthId), port: fallback.index })
-                        .catch(err => console.error('Error in set_synth_midi_port:', err));
+                    portChange = invoke('set_synth_midi_port', { id: Number(el.dataset.synthId), port: fallback.index });
                 }
             }
         }
-        // The program display depends on the port: refresh it now that
-        // the select has its final value.
-        updateProgramDisplay(el);
+        // The program display depends on the port: refresh it once the
+        // backend has applied the (possibly fallback) port, so the
+        // bank/program re-sent there is reflected.
+        if (portChange) {
+            portChange
+                .then(() => updateProgramDisplay(el))
+                .catch(err => console.error('Error in set_synth_midi_port:', err));
+        } else {
+            updateProgramDisplay(el);
+        }
         updateVolumeSharedChannelWarnings();
     }).catch(err => console.error('Error in list_midi_ports:', err));
 }
@@ -745,9 +752,13 @@ export function createSynthElement(id, cfg = null) {
     populateMidiPortSelect(el, cfg?.midi_port);
     const midiPortSelect = el.querySelector('.synth-midi-port');
     midiPortSelect.addEventListener('change', (e) => {
+        // The backend re-sends the synth's bank/program on the new port
+        // (when a program is defined): refresh the display once it is
+        // done, so the selection stays identical instead of showing the
+        // new channel's previously known program in the meantime.
         invoke('set_synth_midi_port', { id, port: Number(e.target.value) })
+            .then(() => updateProgramDisplay(el))
             .catch(err => console.error('Error in set_synth_midi_port:', err));
-        updateProgramDisplay(el);
         updateVolumeSharedChannelWarnings();
     });
 

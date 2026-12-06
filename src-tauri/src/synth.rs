@@ -2,7 +2,7 @@ use crate::config::ConfigState;
 use crate::error::{err, AppError};
 use crate::locks::MutexExt;
 use crate::metronome::{remapped_cursor, MetronomeState};
-use crate::midi::VolumeEvent;
+use crate::midi::{ProgramEvent, VolumeEvent};
 use crate::state::{
     normalize_note_lengths, normalize_tempo_ratio, AccentLevel, ImageState, LaunchQuantize,
     MidiState, NoteLength, NoteMapping, ProgramState, ReadingDirection, Scale, Synth, SynthMode,
@@ -602,20 +602,58 @@ pub fn set_synth_channel(
 
 /// Sets the MIDI output port a synthesizer sends its notes to (see
 /// `list_midi_ports`). The connection is opened lazily on first use.
+/// When the port actually changes and the synth's channel has a known
+/// program, that Bank Select + Program Change is re-sent on the newly
+/// selected port, so the same sound stays selected on the new instrument.
 #[tauri::command]
 pub fn set_synth_midi_port(
     id: u32,
     port: usize,
+    app: AppHandle,
     state: State<SynthState>,
     midi_state: State<MidiState>,
 ) -> Result<(), AppError> {
-    let mut synths = state.synths.lock_safe();
-    let synth = synths.get_mut(&id).ok_or_else(|| synth_not_found(id))?;
-    if synth.config.midi_port != port {
-        // Turn off any sounding note on the old port first, to avoid a
-        // stuck note on the device it is connected to.
-        synth.release_notes(&midi_state);
-        synth.config.midi_port = port;
+    let (old_port, channel) = {
+        let mut synths = state.synths.lock_safe();
+        let synth = synths.get_mut(&id).ok_or_else(|| synth_not_found(id))?;
+        let old_port = synth.config.midi_port;
+        let channel = synth.config.channel;
+        if old_port != port {
+            // Turn off any sounding note on the old port first, to avoid a
+            // stuck note on the device it is connected to.
+            synth.release_notes(&midi_state);
+            synth.config.midi_port = port;
+        }
+        (old_port, channel)
+    };
+    if old_port != port {
+        // Carry the selected sound over to the new instrument: the program
+        // known for the synth's channel is re-sent on the newly selected
+        // port (with its bank, when known), and every synth now on that
+        // (port, channel) is told through `midi-program`.
+        let program = midi_state
+            .known_programs
+            .lock_safe()
+            .get(&(old_port, channel))
+            .copied()
+            .filter(|p| p.is_known());
+        if let Some(program) = program {
+            let updated = midi_state.send_program_change(
+                port,
+                channel,
+                program.program,
+                program.bank_msb,
+                program.bank_lsb,
+            );
+            let _ = app.emit(
+                "midi-program",
+                ProgramEvent {
+                    port,
+                    channel,
+                    program: updated,
+                },
+            );
+        }
     }
     Ok(())
 }
