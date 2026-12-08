@@ -25,7 +25,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 
 - **Modes** — Monophonic (hue → one note, with a 0–360° hue-shift slider) or Polyphonic (R/G/B read independently → a 1-to-3-note chord; channels can be toggled, hovering them shows their intensity map).
 - **Zones** — select the played pixels with rectangles, lassos or a magic wand (adjacent/non-adjacent, adjustable tolerance). Stored as exact connected components; a click/drag from a free pixel adds, from a selected one removes; editable during playback. Hover a pixel to preview its note.
-- **Silences** — Shift toggles a manual silence on the selected pixels (still travelled by the playhead, silent), Alt+Shift removes it. A 16-step **silence pattern** can be stamped by clicking a zone (optionally repeated).
+- **Silences** — Shift toggles a manual silence on the selected pixels (still travelled by the playhead, silent), Alt+Shift removes it.
 - **Reading** — direction (left→right, right→left, top→bottom, bottom→top, two spirals); a "sort" toggle merges the zones into one sweep by absolute position.
 - **Transport** — play/stop, rewind, step forward; loop, back-and-forth or one-shot; per-synth tempo ratio (1/2 … 3/2 of the metronome).
 - **Launch quantization** — a global **Off / Beat / Bar** setting (next to the kill switch): a started synth waits for the next beat or bar of the metronome before its first note, its play button blinking on the beat while it is *armed*; **Off** starts immediately. Saved with the session. A second click on an armed synth cancels it; stop, the kill switch and the end of a one-shot always fire at once.

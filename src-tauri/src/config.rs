@@ -11,9 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::error::{err, AppError};
 use crate::locks::MutexExt;
 use crate::metronome::{ClockMode, MetronomeState};
-use crate::state::{
-    default_silence_pattern, AccentLevels, PlayPatternEvent, SynthConfig, SynthState, TimeSignature,
-};
+use crate::state::{AccentLevels, PlayPatternEvent, SynthConfig, SynthState, TimeSignature};
 
 /// Hard cap on the longest side of any image held by the app (import,
 /// session load, transform results): beyond it the grid rendering and the
@@ -546,13 +544,6 @@ fn migrate_config(config: &mut AppConfig, from_version: u32, raw: &serde_json::V
     if from_version >= CONFIG_VERSION {
         config.config_version = CONFIG_VERSION;
         return false;
-    }
-    // v2: the silence pattern's first default was all-play (the placeholder
-    // value materialized by an earlier build); the real default is a
-    // four-on-the-floor pulse. A template left untouched (still all-play)
-    // is upgraded; a customized one is kept as-is.
-    if from_version < 2 && config.default_synth.silence_pattern == [false; 16] {
-        config.default_synth.silence_pattern = default_silence_pattern();
     }
     // v3: `enabled_scales` (a list of built-in ids) became `scales` (a list
     // of full definitions). Only files without the new field are converted;
@@ -1364,55 +1355,18 @@ mod tests {
     }
 
     #[test]
-    fn default_config_serializes_the_silence_pattern() {
-        // The default synth template is saved whole, so the pattern fields
-        // must be part of the serialized config (they survive a
-        // save-default / reload round trip)
-        let value = serde_json::to_value(AppConfig::default()).unwrap();
-        let synth = value.get("default_synth").unwrap();
-        assert!(synth.get("silence_pattern").is_some());
-        assert!(synth.get("silence_pattern_repeat").is_some());
-    }
-
-    #[test]
-    fn migrate_config_upgrades_the_legacy_silence_pattern() {
-        let mut config = AppConfig::default();
-        config.default_synth.silence_pattern = [false; 16];
-        config.config_version = 0;
-        assert!(migrate_config(&mut config, 0, &serde_json::Value::Null));
-        assert_eq!(
-            config.default_synth.silence_pattern,
-            default_silence_pattern()
-        );
-        assert_eq!(config.config_version, CONFIG_VERSION);
-    }
-
-    #[test]
-    fn migrate_config_preserves_a_customized_pattern() {
-        let mut config = AppConfig::default();
-        let custom = {
-            let mut p = [false; 16];
-            p[2] = true;
-            p
-        };
-        config.default_synth.silence_pattern = custom;
-        assert!(migrate_config(&mut config, 0, &serde_json::Value::Null));
-        assert_eq!(config.default_synth.silence_pattern, custom);
-        assert_eq!(config.config_version, CONFIG_VERSION);
-    }
-
-    #[test]
     fn migrate_config_is_a_no_op_at_the_current_version() {
-        // Once migrated, an all-play pattern is a deliberate choice and must
-        // not be touched again
-        let mut config = AppConfig::default();
-        config.default_synth.silence_pattern = [false; 16];
+        // Once migrated, a deliberate value must not be touched again
+        let mut config = AppConfig {
+            undo_depth: 42,
+            ..AppConfig::default()
+        };
         assert!(!migrate_config(
             &mut config,
             CONFIG_VERSION,
             &serde_json::Value::Null
         ));
-        assert_eq!(config.default_synth.silence_pattern, [false; 16]);
+        assert_eq!(config.undo_depth, 42);
     }
 
     #[test]

@@ -74,9 +74,9 @@
 }
 
 // Pixel range click-selection mode: a single precise "dot" cursor marks
-// the exact hovered pixel for every tool (rect / lasso / wand) and the
-// silence-pattern mode; the effective mode (add / remove / silence) is
-// shown by the floating hover tooltip instead. The dot carries a dark
+// the exact hovered pixel for every tool (rect / lasso / wand); the
+// effective mode (add / remove / silence) is shown by the floating hover
+// tooltip instead. The dot carries a dark
 // outline so it stays readable on the dark viewer; the hotspot is its
 // center, and the trailing crosshair is the fallback.
 .pixel-overlay.picking {

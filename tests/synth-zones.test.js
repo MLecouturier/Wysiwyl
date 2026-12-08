@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { lassoAffectedCells, muteCellSet, hoverModeKind, selectionMode, wandFloodCells, wandGlobalCells } from '../src/js/synth/selection.js';
+import { lassoAffectedCells, muteCellSet, selectionMode, wandFloodCells, wandGlobalCells } from '../src/js/synth/selection.js';
 import { viewer } from '../src/js/core/state.js';
 
 test('muteCellSet enumerates the cells of the mute zones', () => {
@@ -27,20 +27,6 @@ test('selectionMode resolves the editing mode from the modifiers', () => {
     assert.equal(selectionMode(true, false), 'remove');
     assert.equal(selectionMode(false, true), 'silence');
     assert.equal(selectionMode(true, true), 'unsilence');
-});
-
-test('hoverModeKind follows the modifiers for the rect/lasso/wand tools', () => {
-    for (const tool of ['rect', 'lasso', 'wand']) {
-        assert.equal(hoverModeKind(tool, false, false), 'add');
-        assert.equal(hoverModeKind(tool, true, false), 'remove');
-        assert.equal(hoverModeKind(tool, false, true), 'silence');
-        assert.equal(hoverModeKind(tool, true, true), 'unsilence');
-    }
-});
-
-test('hoverModeKind always reads "silence" for the silence-pattern tool', () => {
-    assert.equal(hoverModeKind('pattern', false, false), 'silence');
-    assert.equal(hoverModeKind('pattern', true, true), 'silence');
 });
 
 // A 2x2 lasso: enclosed cells "0,0" and "1,0"; "0,1" is selected but not

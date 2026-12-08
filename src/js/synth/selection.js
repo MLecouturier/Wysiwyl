@@ -131,30 +131,6 @@ export function sendSynthMuteZones(id) {
     scheduleCapture(); // record an undo step (coalesced with the zones push)
 }
 
-// Stamps the synth's silence pattern at the clicked pixel. The backend
-// resolves the synth's pixel sequence (reading direction + sorted
-// reading) and returns the resulting muted cells, so the rhythm lines up
-// with the pixels the synth plays. The frontend rebuilds its mute zones
-// from that set and pushes through the usual choke point: persistence,
-// undo history and rendering stay shared with the manual silence tools.
-export async function applySilencePattern(id, cell) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return;
-    let cells;
-    try {
-        cells = await invoke('compute_synth_silence_pattern', {
-            id, col: cell.col, row: cell.row,
-        });
-    } catch (err) {
-        console.error('Error in compute_synth_silence_pattern:', err);
-        return;
-    }
-    const set = new Set(cells.map(([col, row]) => `${col},${row}`));
-    hi.muteZones = rebuildZones(hi.muteZones, set);
-    sendSynthMuteZones(id);
-    redrawAllHighlights();
-}
-
 // Undo/redo history wiring: the history module re-pushes through these same
 // choke points when restoring a snapshot, so it never imports this module.
 configureHistory({
@@ -552,9 +528,6 @@ export function startZonePicking(id, btn, mode = 'rect') {
     // The tolerance input only shows while the magic-wand mode is armed
     // on this card
     if (mode === 'wand') btn.closest('.synth-block')?.classList.add('wand-armed');
-    // The pattern section (16-step grid + repeat) only shows while the
-    // silence-pattern mode is armed on this card
-    if (mode === 'pattern') btn.closest('.synth-block')?.classList.add('pattern-armed');
     syncPickingUi(); // reflect the armed tool and any held modifier
     // Editing blind is confusing: arming the picking mode reveals this
     // synth's zones (they may be hidden during playback). The eye button
@@ -573,7 +546,6 @@ export function cancelZonePicking() {
     zoneState.pick.btn.classList.remove('active');
     zoneState.pick.btn.classList.remove('selective');
     zoneState.pick.btn.closest('.synth-block')?.classList.remove('wand-armed');
-    zoneState.pick.btn.closest('.synth-block')?.classList.remove('pattern-armed');
     zoneState.pick = null;
     const hadDrag = !!zoneState.drag || !!zoneState.lasso;
     zoneState.drag = null;
@@ -607,7 +579,7 @@ registerEscape(30, () => !!zoneState.pick, () => cancelZonePicking());
 //   play for the hovered pixel (monophonic: one note; polyphonic: one per
 //   enabled R/G/B voice) — a preview only, the note math being ported in
 //   model.js so no IPC is needed on each mouse move;
-// - an armed zone tool (rect / lasso / wand / silence pattern): the exact
+// - an armed zone tool (rect / lasso / wand): the exact
 //   hovered pixel is outlined in the synth's color and the effective editing
 //   mode is shown as a symbol (+, −, rest glyph, struck rest).
 // When both are active the tooltip is a single line: mode symbol, separator,
@@ -620,15 +592,6 @@ export const gridNoteState = { id: null, el: null, btn: null };
 // refreshed live when the effective mode changes (Alt/Shift) without a
 // mousemove.
 let lastHover = null;
-
-// Effective editing mode shown by the hover tooltip for a zone tool. The
-// silence-pattern tool always reads as "silence" (it stamps rests and
-// ignores the modifiers); the others follow the modifier-driven mode. Pure,
-// exported for unit tests.
-export function hoverModeKind(tool, alt, shift) {
-    if (tool === 'pattern') return 'silence';
-    return selectionMode(alt, shift);
-}
 
 // Tooltip markup of one mode symbol. The rest glyph (𝆝) is rendered by the
 // self-hosted Noto Music font; unsilence strikes it through (see .mode-unsilence).
@@ -725,7 +688,7 @@ export function updateHoverPreview(clientX, clientY) {
     const note = hoverNoteHtml(cell);
     let text = '';
     if (zoneActive) {
-        text = modeSymbolHtml(hoverModeKind(zoneState.pick.mode, zoneState.altHeld, zoneState.shiftHeld));
+        text = modeSymbolHtml(selectionMode(zoneState.altHeld, zoneState.shiftHeld));
         if (note) text += `<span class="hover-sep"></span>${note}`;
     } else {
         text = note;

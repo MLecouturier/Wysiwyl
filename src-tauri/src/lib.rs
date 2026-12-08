@@ -127,8 +127,6 @@ pub fn run() {
             synth::set_synth_sorted_reading,
             synth::set_synth_zones,
             synth::set_synth_mute_zones,
-            synth::set_synth_silence_pattern,
-            synth::compute_synth_silence_pattern,
             synth::set_synth_accent,
             synth::set_synth_play_pattern,
             synth::add_synth_play_pattern_section,

@@ -894,14 +894,6 @@ pub struct SynthConfig {
     /// Chance of a step being played while `chance` is on, in percent (1-100;
     /// 100 = every step is played).
     pub chance_probability: u8,
-    /// Silence pattern: 16 steps applied to a zone by clicking a pixel
-    /// while the pattern mode is armed (true = silence/rest, false =
-    /// play). The steps follow the synth's reading order, so the rhythm
-    /// lines up with the pixels the synth plays.
-    pub silence_pattern: [bool; 16],
-    /// Repeat the silence pattern across the whole zone (tiling, wrapping
-    /// around the clicked pixel) instead of placing it once.
-    pub silence_pattern_repeat: bool,
     /// Accent the played pixels by their position in the measure: when on,
     /// the velocity of each pixel is scaled by the accent level of the beat
     /// it starts on (see `accent_pattern` and the global `accent_levels`).
@@ -916,17 +908,6 @@ pub struct SynthConfig {
     /// historical behaviour); its length is a whole number of sections of N
     /// steps (N = global numerator) and never exceeds 16.
     pub play_pattern: PlayPattern,
-}
-
-/// Default silence pattern: every step is a silence (rest) except the four
-/// quarter-note downbeats — steps 1, 5, 9 and 13 (indices 0, 4, 8, 12) are
-/// played — giving a four-on-the-floor pulse out of the box.
-pub fn default_silence_pattern() -> [bool; 16] {
-    let mut steps = [true; 16];
-    for i in (0..16).step_by(4) {
-        steps[i] = false;
-    }
-    steps
 }
 
 /// Default accent pattern (the 4/4 hierarchy): used when a config file or a
@@ -965,8 +946,6 @@ impl Default for SynthConfig {
             quantize: false,
             chance: false,
             chance_probability: 100,
-            silence_pattern: default_silence_pattern(),
-            silence_pattern_repeat: false,
             accent_enabled: false,
             accent_pattern: TimeSignature::FourFour.default_accent_pattern(),
             play_pattern: PlayPattern::default(),
