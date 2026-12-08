@@ -587,12 +587,13 @@ $synth-title-width: 16rem;
 // value at its right edge.
 .hue-range-segment {
     position: absolute;
-    top: 0;
-    height: .3rem;
+    top: 2px;
+    height: 2px;
     box-sizing: border-box;
     background-color: rgba($color-accent, .28);
-    border-left: 1px solid $color-border;
-    border-right: 1px solid $color-border;
+    border-left: 2px solid $color-border;
+    border-right: 2px solid $color-border;
+    border-radius: 2px;
 }
 
 .hue-range-label {
