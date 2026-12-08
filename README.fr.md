@@ -18,7 +18,7 @@ Wysiwyl est une application desktop Tauri qui transforme une image en musique : 
 
 ### LFO
 - Trois LFO (cyan, magenta, jaune sombre) à 5 formes d'onde (sinus, triangle, dent de scie, carré, échantillon & maintien) et une fréquence réglée en glissant sur le graphe (en Hz ou en temps de métronome ; double-clic pour réinitialiser).
-- Chaque LFO peut piloter n'importe quel réglage ajustable — les sept curseurs d'image, plus le décalage de teinte et le volume de canal de chaque synthé — avec sa propre amplitude et sa phase (100 % = opposition de phase). Un LFO peut piloter plusieurs réglages. Une pastille à côté d'un curseur l'assigne ; un pouce fantôme et la valeur suivent la modulation.
+- Chaque LFO peut piloter n'importe quel réglage ajustable — les sept curseurs d'image, plus le décalage de teinte et le volume de canal de chaque synthé — avec sa propre amplitude et sa phase (100 % = opposition de phase). L'amplitude et la phase se règlent avant même d'assigner un LFO et sont conservées lorsqu'on le retire. Un LFO peut piloter plusieurs réglages. Une pastille à côté d'un curseur l'assigne ; un pouce fantôme et la valeur suivent la modulation.
 
 ### Synthétiseurs
 Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisant la grille de façon autonome et envoyant du MIDI en temps réel, cadencés par un métronome commun.

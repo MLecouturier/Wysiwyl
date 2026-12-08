@@ -142,7 +142,9 @@ const lfoState = Array.from({ length: LFO_COUNT }, () => ({
     frozenPhase: 0,
 }));
 
-// targetId -> { lfo, amount (0..100 %), phase (0..100 %) }
+// targetId -> { lfo (-1 = none), amount (0..100 %), phase (0..100 %) }. An
+// entry is kept even without an LFO so the amount and phase are remembered
+// until the target is assigned again.
 const assignments = new Map();
 
 // Live offsets in slider units, rebuilt every frame.
@@ -798,8 +800,9 @@ function syncAssignButton(key) {
     const btn = assignButtons.get(key);
     if (!btn) return;
     const a = assignments.get(key);
-    btn.classList.toggle('assigned', !!a);
-    if (a) {
+    const assigned = !!a && a.lfo >= 0;
+    btn.classList.toggle('assigned', assigned);
+    if (assigned) {
         btn.style.setProperty('--lfo-color', LFO_COLORS[a.lfo]);
         btn.title = t('controls.lfoAssigned', { n: a.lfo + 1 });
     } else {
@@ -828,12 +831,15 @@ export function attachLfoAssignButton(btn, key) {
             else openMenu(k, btn);
         });
         // Double-click clears the assignment (no need to open the popover).
+        // The amount and phase are kept on the entry, so re-assigning later
+        // restores the same modulation.
         btn.addEventListener('dblclick', (e) => {
             e.preventDefault();
             e.stopPropagation();
             const k = btn.dataset.target;
-            if (assignments.has(k)) {
-                assignments.delete(k);
+            const a = assignments.get(k);
+            if (a && a.lfo >= 0) {
+                a.lfo = -1;
                 syncAssignButton(k);
                 ensureLoop();
                 appEvents.emit('session-dirty');
@@ -860,6 +866,22 @@ function buildLfoAssignButton(key, container) {
     btn.appendChild(makeAssignDot());
     container?.appendChild(btn);
     attachLfoAssignButton(btn, key);
+
+    // The button is a labelable descendant of the slider's <label>, placed
+    // before the range input: without an explicit control the label would
+    // treat the button as its control and forward every header click to it,
+    // opening the popover. Point the label at the slider instead and swallow
+    // the forwarded click, so only the dot itself opens the popover.
+    const label = container?.closest('label');
+    const slider = document.getElementById(key);
+    if (label && slider && !label._lfoGuarded) {
+        label._lfoGuarded = true;
+        label.htmlFor = slider.id;
+        label.addEventListener('click', (e) => {
+            if (e.target.closest('.lfo-assign-btn, input')) return;
+            e.preventDefault();
+        });
+    }
     return btn;
 }
 
@@ -916,10 +938,10 @@ function refreshMenuValues() {
     const phase = a ? a.phase : 0;
     const amountInput = menu.querySelector('.lfo-menu-amount');
     const phaseInput = menu.querySelector('.lfo-menu-phase');
+    // The amount and phase can be set before an LFO is assigned, and are
+    // kept when it is cleared: the inputs are always editable.
     amountInput.value = amount;
     phaseInput.value = phase;
-    amountInput.disabled = !a;
-    phaseInput.disabled = !a;
     menu.querySelector('.lfo-menu-amount-val').textContent = `${Math.round(amount)}%`;
     menu.querySelector('.lfo-menu-phase-val').textContent = `${Math.round(phase)}%`;
 }
@@ -966,7 +988,9 @@ function ensureAssignment() {
     if (!menuTarget) return null;
     let a = assignments.get(menuTarget);
     if (!a) {
-        a = { lfo: 0, amount: 0, phase: 0 };
+        // -1: no LFO selected yet. The entry only remembers the amount and
+        // phase; assigning an LFO later fills in `lfo`.
+        a = { lfo: -1, amount: 0, phase: 0 };
         assignments.set(menuTarget, a);
     }
     return a;
@@ -975,7 +999,10 @@ function ensureAssignment() {
 function selectLfo(idx) {
     if (!menuTarget) return;
     if (idx < 0) {
-        assignments.delete(menuTarget);
+        // Clear the LFO but keep the entry (and its amount/phase), so
+        // re-assigning later restores the same modulation settings.
+        const a = assignments.get(menuTarget);
+        if (a) a.lfo = -1;
     } else {
         const a = ensureAssignment();
         a.lfo = idx;
@@ -1010,7 +1037,8 @@ export function getLfoSession() {
     return {
         lfos: lfoState.map(s => ({ enabled: s.enabled, waveform: s.waveform, freq: s.freq })),
         lfo_assignments: Array.from(assignments, ([target, a]) => ({
-            target, lfo: a.lfo, amount: a.amount, phase: a.phase,
+            // null: amount/phase kept without an assigned LFO (see session.rs).
+            target, lfo: a.lfo >= 0 ? a.lfo : null, amount: a.amount, phase: a.phase,
         })),
     };
 }
@@ -1033,8 +1061,10 @@ export function applyLfoSession(data) {
     const list = Array.isArray(data?.lfo_assignments) ? data.lfo_assignments : [];
     for (const a of list) {
         if (!isValidTargetKey(a?.target)) continue;
-        const lfo = Number(a.lfo);
-        if (!(lfo >= 0 && lfo < LFO_COUNT)) continue;
+        // A null/absent `lfo` keeps the amount/phase without an assignment
+        // (-1 in memory). Older sessions always carry a numeric index.
+        const lfo = a.lfo === null || a.lfo === undefined ? -1 : Number(a.lfo);
+        if (!(lfo === -1 || (lfo >= 0 && lfo < LFO_COUNT))) continue;
         assignments.set(a.target, {
             lfo,
             amount: clamp(Number(a.amount) || 0, 0, 100),

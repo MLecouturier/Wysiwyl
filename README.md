@@ -18,7 +18,7 @@ Wysiwyl is a Tauri desktop app that turns an image into music: load a picture, t
 
 ### LFOs
 - Three LFOs (cyan, magenta, dark yellow) with 5 waveforms (sine, triangle, saw, square, sample & hold) and a frequency set by dragging the graph (in Hz or metronome beats; double-click resets).
-- Each LFO can drive any adjustable setting — the seven image sliders, plus each synth's hue shift and channel volume — with its own amount and phase (100 % = anti-phase). One LFO can drive several settings. A dot next to a slider assigns it; a ghost thumb and the readout follow the modulated value.
+- Each LFO can drive any adjustable setting — the seven image sliders, plus each synth's hue shift and channel volume — with its own amount and phase (100 % = anti-phase). Amount and phase can be set before an LFO is assigned, and are kept when it is cleared. One LFO can drive several settings. A dot next to a slider assigns it; a ghost thumb and the readout follow the modulated value.
 
 ### Synthesizers
 Create any number of independent synthesizers, each reading the grid on its own and sending MIDI in real time, driven by a shared metronome.

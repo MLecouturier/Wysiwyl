@@ -100,10 +100,13 @@ pub struct LfoState {
 /// One LFO → slider assignment: the slider id (`target`), the driving LFO
 /// index, the modulation amplitude as a percentage of the slider's
 /// half-range, and the phase offset as a percentage (100 % = anti-phase).
+/// `lfo` is `None` when the target keeps its amount and phase without an
+/// assigned LFO (the frontend stores -1 in memory).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LfoAssignment {
     pub target: String,
-    pub lfo: u8,
+    #[serde(default)]
+    pub lfo: Option<u8>,
     #[serde(default)]
     pub amount: f64,
     #[serde(default)]
@@ -962,12 +965,21 @@ mod tests {
                 waveform: "saw".into(),
                 freq: 1.5,
             }],
-            lfo_assignments: vec![LfoAssignment {
-                target: "brightness".into(),
-                lfo: 0,
-                amount: 40.0,
-                phase: 90.0,
-            }],
+            lfo_assignments: vec![
+                LfoAssignment {
+                    target: "brightness".into(),
+                    lfo: Some(0),
+                    amount: 40.0,
+                    phase: 90.0,
+                },
+                // Amount/phase kept without an assigned LFO
+                LfoAssignment {
+                    target: "contrast".into(),
+                    lfo: None,
+                    amount: 25.0,
+                    phase: 60.0,
+                },
+            ],
         })
         .unwrap();
         let restored: SessionImageSettings = serde_json::from_str(&json).unwrap();
@@ -982,9 +994,13 @@ mod tests {
         assert_eq!(restored.lfos[0].waveform, "saw");
         assert_eq!(restored.lfos[0].freq, 1.5);
         assert_eq!(restored.lfo_assignments[0].target, "brightness");
-        assert_eq!(restored.lfo_assignments[0].lfo, 0);
+        assert_eq!(restored.lfo_assignments[0].lfo, Some(0));
         assert_eq!(restored.lfo_assignments[0].amount, 40.0);
         assert_eq!(restored.lfo_assignments[0].phase, 90.0);
+        assert_eq!(restored.lfo_assignments[1].target, "contrast");
+        assert_eq!(restored.lfo_assignments[1].lfo, None);
+        assert_eq!(restored.lfo_assignments[1].amount, 25.0);
+        assert_eq!(restored.lfo_assignments[1].phase, 60.0);
 
         // An id the registry does not know (yet) parses fine
         let unknown = r#"{
