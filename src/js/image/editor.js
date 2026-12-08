@@ -93,6 +93,12 @@ function modulatedValue(el, targetId) {
   return Math.min(max, Math.max(min, base + offset));
 }
 
+// Same as modulatedValue, rounded to the slider step: the backend's integer
+// fields (brightness → image::brighten) reject the LFOs' fractional offsets.
+function modulatedInt(el, targetId) {
+  return Math.round(modulatedValue(el, targetId));
+}
+
 export function isDitherActive() {
   return ditherBtn.classList.contains('active');
 }
@@ -105,7 +111,7 @@ export function buildParams() {
     grid_width:       currentGridWidth(),
     grid_height:      null,              // always deduced from the ratio
     contrast:         modulatedValue(contrast, 'contrast'),
-    brightness:       modulatedValue(brightness, 'brightness'),
+    brightness:       modulatedInt(brightness, 'brightness'),
     vibrance:         modulatedValue(vibrance, 'vibrance'),
     // While dithering, the posterize and simplify sliders drive the dither
     // stage instead: the plain stages are bypassed so nothing double-applies.
