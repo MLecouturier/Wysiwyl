@@ -118,6 +118,7 @@ pub fn run() {
             synth::set_synth_quantize,
             synth::set_synth_chance,
             synth::set_synth_chance_probability,
+            synth::set_synth_note_offset,
             synth::set_synth_velocity_range,
             synth::set_synth_velocity_relative,
             synth::set_synth_volume,

@@ -188,12 +188,13 @@ export function playAllStatus(total, playing) {
 
 // ---------- Tempo ratio ----------
 // The per-synth tempo ratios offered by the `.synth-tempo` select, as
-// exact fractions. The select's option values are short strings ("2/3");
-// the backend holds the exact float (0.6666…), so both directions go
-// through these helpers instead of a raw String(number) comparison.
+// exact fractions, in display order. The select's option values are short
+// strings ("2/3"); the backend holds the exact float (0.6666…), so both
+// directions go through these helpers instead of a raw String(number)
+// comparison.
 export const TEMPO_RATIOS = [
-    ['3/2', 3 / 2], ['4/3', 4 / 3], ['5/4', 5 / 4], ['1', 1],
-    ['3/4', 3 / 4], ['2/3', 2 / 3], ['1/2', 1 / 2],
+    ['1/2', 1 / 2], ['2/3', 2 / 3], ['3/4', 3 / 4], ['1', 1],
+    ['4/3', 4 / 3], ['3/2', 3 / 2], ['2', 2],
 ];
 
 // Ratio of a select value ("2/3", or a legacy decimal like "0.66").
@@ -208,7 +209,7 @@ export function parseTempoRatio(value) {
 // float, possibly a legacy 0.66/1.33 approximation).
 export function tempoRatioOption(ratio) {
     const r = Number(ratio);
-    let best = TEMPO_RATIOS[3];
+    let best = TEMPO_RATIOS.find(([, value]) => value === 1) ?? TEMPO_RATIOS[0];
     for (const entry of TEMPO_RATIOS) {
         if (Math.abs(entry[1] - r) < Math.abs(best[1] - r)) best = entry;
     }

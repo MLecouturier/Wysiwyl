@@ -166,5 +166,5 @@ test('the tempo select only offers ratios the backend keeps exact', () => {
     const card = read('src/templates/synth-card.html');
     const select = card.slice(card.indexOf('class="synth-tempo"'), card.indexOf('</select>', card.indexOf('class="synth-tempo"')));
     const values = [...select.matchAll(/value="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(values, ['3/2', '4/3', '5/4', '1', '3/4', '2/3', '1/2']);
+    assert.deepEqual(values, ['1/2', '2/3', '3/4', '1', '4/3', '3/2', '2']);
 });

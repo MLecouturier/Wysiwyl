@@ -1551,7 +1551,7 @@ button.toggle-btn.active:hover {
   border-color: #3a7bd5;
 }
 
-.synth-chance-probability, .synth-volume, .magic-wand-tolerance {
+.synth-note-offset, .synth-chance-probability, .synth-volume, .magic-wand-tolerance {
   padding: 0.25rem 0.375rem;
   background-color: #232323;
   color: #e0e0e0;
@@ -1561,14 +1561,14 @@ button.toggle-btn.active:hover {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.synth-chance-probability::-webkit-inner-spin-button, .synth-volume::-webkit-inner-spin-button, .magic-wand-tolerance::-webkit-inner-spin-button, .synth-chance-probability::-webkit-outer-spin-button, .synth-volume::-webkit-outer-spin-button, .magic-wand-tolerance::-webkit-outer-spin-button {
+.synth-note-offset::-webkit-inner-spin-button, .synth-chance-probability::-webkit-inner-spin-button, .synth-volume::-webkit-inner-spin-button, .magic-wand-tolerance::-webkit-inner-spin-button, .synth-note-offset::-webkit-outer-spin-button, .synth-chance-probability::-webkit-outer-spin-button, .synth-volume::-webkit-outer-spin-button, .magic-wand-tolerance::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
-.synth-chance-probability:hover, .synth-volume:hover, .magic-wand-tolerance:hover, .synth-chance-probability:focus, .synth-volume:focus, .magic-wand-tolerance:focus {
+.synth-note-offset:hover, .synth-chance-probability:hover, .synth-volume:hover, .magic-wand-tolerance:hover, .synth-note-offset:focus, .synth-chance-probability:focus, .synth-volume:focus, .magic-wand-tolerance:focus {
   border-color: #3a7bd5;
 }
-.synth-chance-probability, .synth-volume, .magic-wand-tolerance {
+.synth-note-offset, .synth-chance-probability, .synth-volume, .magic-wand-tolerance {
   height: 1.75rem;
   font-size: 0.78rem;
   cursor: ns-resize;
@@ -1928,6 +1928,10 @@ button.toggle-btn.active:hover {
 }
 .synth-chance-probability.inactive {
   opacity: 0.45;
+}
+
+.synth-note-offset {
+  width: 2.5rem;
 }
 
 .synth-note-mapping {

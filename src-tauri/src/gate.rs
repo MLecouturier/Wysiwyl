@@ -1,19 +1,22 @@
-//! Deferred Note Off scheduler.
+//! Deferred MIDI scheduler.
 //!
-//! Two features release notes after a delay:
+//! Three features send MIDI messages after a delay:
 //! - the pizzicato minimum gate: in the pizzicato articulation
 //!   (`note_sustain = false`) with `pizzicato_gate_ms > 0`, the Note Off is
 //!   deferred by that much so software synths whose envelope needs time to
 //!   rise produce a real pluck (0 keeps the historical immediate Note Off);
 //! - the manual step: a note played by the step button while the synth is
-//!   paused rings for its step duration, then is released.
+//!   paused rings for its step duration, then is released;
+//! - the per-synth note offset: the whole articulation of a step (its Note
+//!   Ons and the Note Offs they replace) is deferred by a share of the
+//!   synth's step, so the note starts late without being shortened.
 //!
 //! A single long-lived thread owns the deadlines: scheduling only sends a
 //! message on a channel (never spawns a thread, never blocks the metronome).
-//! A scheduled Note Off is cancelled when the synth's `note_generation` has
+//! A scheduled event is cancelled when the synth's `note_generation` has
 //! moved on, i.e. a newer articulation (or a release) superseded it. Synths
 //! are targeted by their stable `uid`, so a renumbering in the meantime
-//! cannot redirect a Note Off to another synth.
+//! cannot redirect an event to another synth.
 
 use std::time::{Duration, Instant};
 
@@ -21,7 +24,14 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use tauri::{AppHandle, Manager};
 
 use crate::locks::MutexExt;
-use crate::state::{MidiState, SynthState};
+use crate::state::{ArticulationState, MidiState, Synth, SynthState};
+
+/// One MIDI note message of a deferred articulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteMessage {
+    On { note: u8, velocity: u8 },
+    Off { note: u8 },
+}
 
 /// A Note Off to send once `deadline` passes, unless a newer articulation
 /// (a bumped `note_generation`) supersedes it. `mono` is the monophonic
@@ -40,9 +50,41 @@ pub struct GateOff {
     pub skip_if_playing: bool,
 }
 
+/// A whole articulation (Note Offs of the previous notes + Note Ons of the
+/// new ones) deferred by the per-synth note offset. The playback flags are
+/// carried with it and only applied when the messages are sent, so an
+/// articulation that gets cancelled never leaves the synth believing a note
+/// is on when it never sounded.
+pub struct GateArticulation {
+    pub synth_uid: u64,
+    pub generation: u32,
+    pub port: usize,
+    pub channel: u8,
+    pub messages: Vec<NoteMessage>,
+    pub state: ArticulationState,
+    pub deadline: Instant,
+    /// A manual step only applies while the synth is still paused.
+    pub skip_if_playing: bool,
+}
+
+/// What the scheduler thread holds until its deadline.
+enum GateEvent {
+    Off(GateOff),
+    Articulation(GateArticulation),
+}
+
+impl GateEvent {
+    fn deadline(&self) -> Instant {
+        match self {
+            Self::Off(off) => off.deadline,
+            Self::Articulation(articulation) => articulation.deadline,
+        }
+    }
+}
+
 /// Managed state holding the sender of the gate scheduler.
 pub struct GateState {
-    tx: Sender<GateOff>,
+    tx: Sender<GateEvent>,
 }
 
 impl GateState {
@@ -59,7 +101,12 @@ impl GateState {
 
     /// Queues a Note Off for the scheduler. Never blocks.
     pub fn schedule(&self, off: GateOff) {
-        let _ = self.tx.send(off);
+        let _ = self.tx.send(GateEvent::Off(off));
+    }
+
+    /// Queues a deferred articulation for the scheduler. Never blocks.
+    pub fn schedule_articulation(&self, articulation: GateArticulation) {
+        let _ = self.tx.send(GateEvent::Articulation(articulation));
     }
 }
 
@@ -67,14 +114,14 @@ impl GateState {
 /// due cannot spin the loop.
 const MIN_WAIT: Duration = Duration::from_millis(1);
 
-fn run(app: AppHandle, rx: Receiver<GateOff>) {
-    let mut pending: Vec<GateOff> = Vec::new();
+fn run(app: AppHandle, rx: Receiver<GateEvent>) {
+    let mut pending: Vec<GateEvent> = Vec::new();
     loop {
         // Fire every gate whose deadline has passed.
         let now = Instant::now();
         let mut i = 0;
         while i < pending.len() {
-            if pending[i].deadline <= now {
+            if pending[i].deadline() <= now {
                 fire(&app, pending.swap_remove(i));
             } else {
                 i += 1;
@@ -85,20 +132,57 @@ fn run(app: AppHandle, rx: Receiver<GateOff>) {
         // first. No pending gate: block until one arrives.
         let timeout = pending
             .iter()
-            .map(|g| g.deadline.saturating_duration_since(Instant::now()))
+            .map(|g| g.deadline().saturating_duration_since(Instant::now()))
             .min()
             .map(|t| t.max(MIN_WAIT));
         match timeout {
             Some(t) => match rx.recv_timeout(t) {
-                Ok(off) => pending.push(off),
+                Ok(event) => pending.push(event),
                 Err(RecvTimeoutError::Timeout) => {}
                 // The state was dropped (app shutting down): stop the thread
                 Err(RecvTimeoutError::Disconnected) => return,
             },
             None => match rx.recv() {
-                Ok(off) => pending.push(off),
+                Ok(event) => pending.push(event),
                 Err(_) => return,
             },
+        }
+    }
+}
+
+/// Whether an event tagged with `generation` still applies to `synth`: a
+/// newer articulation or a release bumped the generation, or a manual-step
+/// event is now playing (the playback owns the notes again).
+fn is_current(synth: &Synth, generation: u32, skip_if_playing: bool) -> bool {
+    synth.playback.note_generation == generation && !(skip_if_playing && synth.playback.playing)
+}
+
+fn fire(app: &AppHandle, event: GateEvent) {
+    let synth_state = app.state::<SynthState>();
+    let midi_state = app.state::<MidiState>();
+
+    let mut synths = synth_state.synths.lock_safe();
+    match event {
+        GateEvent::Off(off) => {
+            let Some(synth) = synths.values_mut().find(|s| s.uid == off.synth_uid) else {
+                return;
+            };
+            if !is_current(synth, off.generation, off.skip_if_playing) {
+                return;
+            }
+            fire_off(&midi_state, synth, off);
+        }
+        GateEvent::Articulation(articulation) => {
+            let Some(synth) = synths
+                .values_mut()
+                .find(|s| s.uid == articulation.synth_uid)
+            else {
+                return;
+            };
+            if !is_current(synth, articulation.generation, articulation.skip_if_playing) {
+                return;
+            }
+            fire_articulation(&midi_state, synth, articulation);
         }
     }
 }
@@ -109,23 +193,10 @@ fn run(app: AppHandle, rx: Receiver<GateOff>) {
 /// change in the meantime still releases the notes where they were sent
 /// (a routing change releases the notes itself and bumps the generation,
 /// so this is only a safety net).
-fn fire(app: &AppHandle, off: GateOff) {
-    let synth_state = app.state::<SynthState>();
-    let midi_state = app.state::<MidiState>();
-
-    let mut synths = synth_state.synths.lock_safe();
-    let Some(synth) = synths.values_mut().find(|s| s.uid == off.synth_uid) else {
-        return;
-    };
-    if synth.playback.note_generation != off.generation
-        || (off.skip_if_playing && synth.playback.playing)
-    {
-        return;
-    }
-
+fn fire_off(midi: &MidiState, synth: &mut Synth, off: GateOff) {
     if let Some(note) = off.mono {
         if synth.playback.note_is_on && synth.playback.note == note {
-            midi_state.note_off(off.port, off.channel, note);
+            midi.note_off(off.port, off.channel, note);
             synth.playback.note_is_on = false;
         }
     }
@@ -136,8 +207,52 @@ fn fire(app: &AppHandle, off: GateOff) {
             .iter_mut()
             .find(|v| v.note_is_on && v.note == note)
         {
-            midi_state.note_off(off.port, off.channel, note);
+            midi.note_off(off.port, off.channel, note);
             voice.note_is_on = false;
         }
+    }
+}
+
+/// Applies the deferred playback flags, then sends the messages in the order
+/// they were planned (every Note Off before the Note Ons).
+fn fire_articulation(midi: &MidiState, synth: &mut Synth, articulation: GateArticulation) {
+    articulation.state.apply(&mut synth.playback);
+    for message in articulation.messages {
+        match message {
+            NoteMessage::On { note, velocity } => {
+                midi.note_on(articulation.port, articulation.channel, note, velocity);
+            }
+            NoteMessage::Off { note } => {
+                midi.note_off(articulation.port, articulation.channel, note);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_event_is_dropped_once_the_generation_moves() {
+        let mut synth = Synth::new(1);
+        let generation = synth.playback.note_generation;
+        assert!(is_current(&synth, generation, false));
+
+        // A release (stop, rewind, panic, kill switch) bumps the generation:
+        // every event captured before it is stale.
+        synth.release_notes(&MidiState::default());
+        assert!(!is_current(&synth, generation, false));
+        assert!(is_current(&synth, synth.playback.note_generation, false));
+    }
+
+    #[test]
+    fn a_manual_event_is_dropped_once_playback_starts() {
+        let mut synth = Synth::new(1);
+        let generation = synth.playback.note_generation;
+        synth.playback.playing = true;
+        assert!(!is_current(&synth, generation, true));
+        // A metronome-driven event is not affected by this guard
+        assert!(is_current(&synth, generation, false));
     }
 }

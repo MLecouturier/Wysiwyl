@@ -653,31 +653,34 @@ impl Synth {
     }
 }
 
-/// Bounds of the per-synth tempo ratio offered by the UI (1/2 to 3/2 of the
+/// Bounds of the per-synth tempo ratio offered by the UI (1/2 to 2 of the
 /// global metronome tempo). Kept in sync with the `.synth-tempo` options.
 pub const TEMPO_RATIO_MIN: f64 = 0.5;
-pub const TEMPO_RATIO_MAX: f64 = 1.5;
+pub const TEMPO_RATIO_MAX: f64 = 2.0;
 
-/// The exact ratios offered by the `.synth-tempo` select. Older sessions
-/// and config files stored 2/3 and 4/3 as the truncated decimals 0.66 and
-/// 1.33, which put the synth slightly off the master grid (a 0.66 synth
-/// needs 19 wakes per step instead of 18): they are snapped back here.
-pub const TEMPO_RATIOS: [f64; 7] = [0.5, 2.0 / 3.0, 0.75, 1.0, 1.25, 4.0 / 3.0, 1.5];
+/// The exact ratios offered by the `.synth-tempo` select, in display order.
+/// Older sessions and config files stored 2/3 and 4/3 as the truncated
+/// decimals 0.66 and 1.33, which put the synth slightly off the master grid
+/// (a 0.66 synth needs 19 wakes per step instead of 18), and they could hold
+/// 5/4 (1.25), which is no longer offered: every value is snapped to the
+/// nearest entry by [`normalize_tempo_ratio`].
+pub const TEMPO_RATIOS: [f64; 7] = [0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0];
 
-/// Clamps a tempo ratio to the UI range and snaps it to the exact UI
-/// fraction it approximates (within 0.02). An arbitrary hand-edited ratio
-/// away from every fraction is kept as-is. A non-finite value (never sent
-/// through JSON, defensive) falls back to 1.
+/// Clamps a tempo ratio to the UI range and snaps it to the nearest exact
+/// fraction offered by the select. A non-finite value (never sent through
+/// JSON, defensive) falls back to 1.
 pub fn normalize_tempo_ratio(ratio: f64) -> f64 {
     if !ratio.is_finite() {
         return 1.0;
     }
     let clamped = ratio.clamp(TEMPO_RATIO_MIN, TEMPO_RATIO_MAX);
-    TEMPO_RATIOS
-        .iter()
-        .copied()
-        .find(|exact| (exact - clamped).abs() < 0.02)
-        .unwrap_or(clamped)
+    let mut best = 1.0;
+    for &exact in &TEMPO_RATIOS {
+        if (exact - clamped).abs() < (best - clamped).abs() {
+            best = exact;
+        }
+    }
+    best
 }
 
 /// Per-synth pattern deciding on which of its own steps the pixels are
@@ -863,29 +866,34 @@ impl PlayPattern {
 #[serde(default)]
 pub struct SynthConfig {
     pub tempo_ratio: f64, // playback speed relative to the metronome (1.0 = metronome tempo)
-    pub channel: u8,      // MIDI channel 0-15
-    pub midi_port: usize, // MIDI output port index (see list_midi_ports)
-    pub mode: SynthMode,  // pixel-to-note translation mode
-    pub loop_enabled: bool, // loop playback or stop at end of range
+    /// Fixed positive delay applied to the notes of each step, in percent of
+    /// the synth's own step (one beat divided by `tempo_ratio`), 0–50.
+    /// 0 = the historical behavior, no delay.
+    #[serde(default)]
+    pub note_offset: u8,
+    pub channel: u8,                         // MIDI channel 0-15
+    pub midi_port: usize,                    // MIDI output port index (see list_midi_ports)
+    pub mode: SynthMode,                     // pixel-to-note translation mode
+    pub loop_enabled: bool,                  // loop playback or stop at end of range
     pub back_and_forth: bool, // bounce back and forth (mutually exclusive with the loop)
     pub reading_direction: ReadingDirection, // order in which the sequence is built
     pub sorted_reading: bool, // read the pixels by absolute position, not zone by zone
-    pub velocity_min: u8, // floor of the velocity range (0-126)
-    pub velocity_max: u8, // ceiling of the velocity range (1-127)
+    pub velocity_min: u8,     // floor of the velocity range (0-126)
+    pub velocity_max: u8,     // ceiling of the velocity range (1-127)
     pub velocity_relative: bool, // true: saturation rescaled onto [min, max]
-    pub volume: u8,       // channel volume as a raw MIDI value, sent as CC 7
-    pub hue_shift: u16,   // hue shift in degrees (0-360), monophonic mode
+    pub volume: u8,           // channel volume as a raw MIDI value, sent as CC 7
+    pub hue_shift: u16,       // hue shift in degrees (0-360), monophonic mode
     pub note_mapping: NoteMapping, // hue -> note mapping, monophonic mode
     pub channel_enabled: [bool; 3], // R, G, B enabled/disabled, polyphonic mode
     pub note_lengths: Vec<NoteLength>, // enabled lengths; empty = all quarter notes
     pub note_length_reversed: bool, // flip the brightness->length mapping direction
     pub note_length_ternary: bool, // true: lengths are triplets (3 in the time of 2)
-    pub note_sustain: bool, // true: notes hold their full length; false: pizzicato
-    pub note_legato: bool, // true: tie identical consecutive notes (no re-attack)
+    pub note_sustain: bool,   // true: notes hold their full length; false: pizzicato
+    pub note_legato: bool,    // true: tie identical consecutive notes (no re-attack)
     pub mono_note_range: [bool; 3], // bass/medium/treble for the monophonic note
     pub voice_note_ranges: [[bool; 3]; 3], // same, per R/G/B voice, polyphonic mode
-    pub scale: Scale,     // scale the derived notes are snapped to (12 semitones = none)
-    pub scale_root: u8,   // scale tonic as a pitch class 0-11 (0 = C)
+    pub scale: Scale,         // scale the derived notes are snapped to (12 semitones = none)
+    pub scale_root: u8,       // scale tonic as a pitch class 0-11 (0 = C)
     pub quantize: bool, // realign the step grid on the bar (a step forced on every period boundary)
     /// Chance: each step has `chance_probability` % of being played and is
     /// otherwise silenced (a rest, rhythm unchanged). Re-rolled on every
@@ -920,6 +928,7 @@ impl Default for SynthConfig {
     fn default() -> Self {
         Self {
             tempo_ratio: 1.0,
+            note_offset: 0,
             channel: 0,
             midi_port: 0,
             mode: SynthMode::Monophonic,
@@ -969,6 +978,7 @@ impl SynthConfig {
         let mut config = self.clone();
         config.loop_enabled = self.loop_enabled && !self.back_and_forth;
         config.tempo_ratio = normalize_tempo_ratio(self.tempo_ratio);
+        config.note_offset = self.note_offset.min(50);
         config.channel = self.channel.min(15);
         config.volume = self.volume.min(127);
         config.velocity_min = self.velocity_min.min(126);
@@ -1054,6 +1064,78 @@ impl Default for Playback {
             stop_pending: false,
             upcoming_seq: 0,
             pattern_step: 0,
+        }
+    }
+}
+
+/// Playback flags produced by one articulation (a step, or the same step
+/// deferred by the note offset). Applying it only when the MIDI messages are
+/// actually sent keeps the state coherent: an articulation delayed by the
+/// offset never marks its notes as sounding before they are, so a stop in
+/// between releases the notes that were really on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArticulationState {
+    Mono {
+        note: u8,
+        note_is_on: bool,
+        active_note: bool,
+    },
+    Poly {
+        notes: [u8; 3],
+        sounding: [bool; 3],
+        active_note: bool,
+    },
+}
+
+impl ArticulationState {
+    /// Applies the flags to the synth's volatile playback state.
+    pub fn apply(&self, playback: &mut Playback) {
+        match self {
+            Self::Mono {
+                note,
+                note_is_on,
+                active_note,
+            } => {
+                playback.note = *note;
+                playback.note_is_on = *note_is_on;
+                playback.active_note = *active_note;
+            }
+            Self::Poly {
+                notes,
+                sounding,
+                active_note,
+            } => {
+                for (i, voice) in playback.poly_voices.iter_mut().enumerate() {
+                    voice.note = notes[i];
+                    voice.note_is_on = sounding[i];
+                }
+                playback.active_note = *active_note;
+            }
+        }
+    }
+
+    /// Notes still sounding once this articulation is applied, split the way
+    /// the deferred Note Off scheduler expects them.
+    pub fn gate_notes(&self) -> (Option<u8>, Vec<u8>) {
+        match self {
+            Self::Mono {
+                note, note_is_on, ..
+            } => (note_is_on.then_some(*note), Vec::new()),
+            Self::Poly {
+                notes, sounding, ..
+            } => (
+                None,
+                (0..3).filter(|&i| sounding[i]).map(|i| notes[i]).collect(),
+            ),
+        }
+    }
+
+    /// Clears the sounding flags: used when a pizzicato articulation is
+    /// released in the same deferred batch as its Note On.
+    pub fn release(&mut self) {
+        match self {
+            Self::Mono { note_is_on, .. } => *note_is_on = false,
+            Self::Poly { sounding, .. } => *sounding = [false; 3],
         }
     }
 }
@@ -1229,6 +1311,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(in_range.to_synth(1).config.tempo_ratio, 0.75);
+    }
+
+    #[test]
+    fn to_synth_clamps_the_note_offset() {
+        let high = SynthConfig {
+            note_offset: 250,
+            ..Default::default()
+        };
+        assert_eq!(high.to_synth(1).config.note_offset, 50);
+
+        let in_range = SynthConfig {
+            note_offset: 25,
+            ..Default::default()
+        };
+        assert_eq!(in_range.to_synth(1).config.note_offset, 25);
+        assert_eq!(SynthConfig::default().note_offset, 0);
+
+        // A session/config entry written before the field existed reads as 0
+        let legacy: SynthConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.note_offset, 0);
     }
 
     #[test]

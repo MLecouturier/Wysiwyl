@@ -448,6 +448,13 @@ $synth-title-width: 16rem;
     &.inactive { opacity: .45; }
 }
 
+// Note offset, in percent of the synth's own step (0–50): delays the Note On
+// and its Note Off by the same amount.
+.synth-note-offset {
+    @extend %synth-wheel-input;
+    width: 2.5rem;
+}
+
 // --------------------------------------------------------------------------
 // Hue mapping, voices: mode, note ranges, R/G/B channels
 // --------------------------------------------------------------------------

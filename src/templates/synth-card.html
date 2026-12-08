@@ -154,24 +154,24 @@
                 <input type="number" class="synth-volume" min="0" max="127" step="1" value="127" data-i18n-title="synth.volume" data-i18n-aria-label="synth.volume" />
                 <button type="button" class="lfo-assign-btn"></button>
                 <div class="flex-fill"></div>
-                
+
+                <button class="synth-quantize icon-btn" type="button" data-i18n-title="synth.quantize" aria-pressed="false">
+                    <span class="material-symbols-outlined" aria-hidden="true">move_selection_right</span>
+                </button>
                 <select class="synth-tempo" data-i18n-title="synth.tempoRatio" data-i18n-aria-label="synth.tempoRatio">
-                    <option value="3/2">3/2</option>
-                    <option value="4/3">4/3</option>
-                    <option value="5/4">5/4</option>
-                    <option value="1">1/1</option>
-                    <option value="3/4">3/4</option>
-                    <option value="2/3">2/3</option>
                     <option value="1/2">1/2</option>
-                </select>  
-                <div class="flex-fill"></div>
+                    <option value="2/3">2/3</option>
+                    <option value="3/4">3/4</option>
+                    <option value="1">1</option>
+                    <option value="4/3">4/3</option>
+                    <option value="3/2">3/2</option>
+                    <option value="2">2</option>
+                </select>
+                <input type="number" class="synth-note-offset" min="0" max="50" step="5" value="0" data-i18n-title="synth.noteOffset" data-i18n-aria-label="synth.noteOffset" />
                 <button class="synth-chance icon-btn" type="button" data-i18n-title="synth.chance" aria-pressed="false">
                     <span class="material-symbols-outlined" aria-hidden="true">casino</span>
                 </button>
                 <input type="number" class="synth-chance-probability" min="1" max="100" step="5" value="100" data-i18n-title="synth.chanceProbability" data-i18n-aria-label="synth.chanceProbability" />
-                <button class="synth-quantize icon-btn" type="button" data-i18n-title="synth.quantize" aria-pressed="false">
-                    <span class="material-symbols-outlined" aria-hidden="true">move_selection_right</span>
-                </button>
             </div>
         </div>
         

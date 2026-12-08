@@ -10,13 +10,13 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::config::ConfigState;
 use crate::error::{err, AppError};
-use crate::gate::{GateOff, GateState};
+use crate::gate::{GateArticulation, GateOff, GateState, NoteMessage};
 use crate::locks::MutexExt;
 use crate::midi;
 use crate::state::{
-    AccentLevel, AccentLevels, CachedSequence, ImageState, LaunchQuantize, MidiState, NoteLength,
-    NoteMapping, Playback, ReadingDirection, RowRun, Scale, Synth, SynthConfig, SynthMode,
-    SynthPlaybackState, SynthState, SynthStateEvent, TimeSignature, Zone,
+    AccentLevel, AccentLevels, ArticulationState, CachedSequence, ImageState, LaunchQuantize,
+    MidiState, NoteLength, NoteMapping, Playback, ReadingDirection, RowRun, Scale, Synth,
+    SynthConfig, SynthMode, SynthPlaybackState, SynthState, SynthStateEvent, TimeSignature, Zone,
 };
 
 // ---------------------------------------------------------------------------
@@ -253,16 +253,55 @@ fn saturation_to_velocity(
     v.round().clamp(lo.max(1) as f32, hi as f32) as u8
 }
 
-/// Processes a pixel in monophonic mode: the hue (shifted by hue_shift)
+/// MIDI messages and playback flags of one step's articulation. The caller
+/// either applies it immediately or defers it (per-synth note offset).
+struct ArticulationPlan {
+    messages: Vec<NoteMessage>,
+    state: ArticulationState,
+}
+
+impl ArticulationPlan {
+    fn has_note_ons(&self) -> bool {
+        self.messages
+            .iter()
+            .any(|message| matches!(message, NoteMessage::On { .. }))
+    }
+}
+
+/// Sends the planned messages in order (every Note Off before the Note Ons).
+fn send_messages(midi: &MidiState, port: usize, channel: u8, messages: &[NoteMessage]) {
+    for message in messages {
+        match *message {
+            NoteMessage::On { note, velocity } => midi.note_on(port, channel, note, velocity),
+            NoteMessage::Off { note } => midi.note_off(port, channel, note),
+        }
+    }
+}
+
+/// Applies a plan immediately: playback flags, MIDI messages, and the note
+/// generation bump that cancels any deferred Note Off of the previous note.
+fn apply_plan(synth: &mut Synth, midi: &MidiState, plan: ArticulationPlan) {
+    plan.state.apply(&mut synth.playback);
+    send_messages(
+        midi,
+        synth.config.midi_port,
+        synth.config.channel,
+        &plan.messages,
+    );
+    if plan.has_note_ons() {
+        synth.playback.note_generation = synth.playback.note_generation.wrapping_add(1);
+    }
+}
+
+/// Plans a pixel in monophonic mode: the hue (shifted by hue_shift)
 /// determines a single note. `retrigger` forces a note re-articulation on
 /// every pixel (used when note lengths are enabled, where each pixel is a
 /// distinct note of a fixed duration, disabling the legato sustain).
 /// `manual_mute` silences the pixel by hand (rest): no note is sounded,
 /// like a manually silenced pixel.
 #[allow(clippy::too_many_arguments)] // flat by design: the pixel context is threaded explicitly
-fn process_monophonic(
-    synth: &mut Synth,
-    midi: &MidiState,
+fn plan_monophonic(
+    synth: &Synth,
     note_range_bounds: &[(u8, u8); 3],
     r: u8,
     g: u8,
@@ -271,7 +310,7 @@ fn process_monophonic(
     payload: &mut PixelTick,
     retrigger: bool,
     manual_mute: bool,
-) {
+) -> ArticulationPlan {
     let hue = pixel_hue(r, g, b);
     let shifted_hue = (hue + synth.config.hue_shift as f32) % 360.0;
     let raw_note = hue_to_midi_note(shifted_hue);
@@ -290,45 +329,51 @@ fn process_monophonic(
     let needs_off = synth.playback.note_is_on && (note_changed || !in_range);
     let needs_on = in_range && (!synth.playback.note_is_on || note_changed);
 
+    let mut messages = Vec::new();
     if needs_off {
-        midi.note_off(
-            synth.config.midi_port,
-            synth.config.channel,
-            synth.playback.note,
-        );
-        synth.playback.note_is_on = false;
+        messages.push(NoteMessage::Off {
+            note: synth.playback.note,
+        });
     }
-
-    synth.playback.note = effective_note;
-    synth.playback.active_note = in_range;
-
     if needs_on {
-        midi.note_on(
-            synth.config.midi_port,
-            synth.config.channel,
-            effective_note,
+        messages.push(NoteMessage::On {
+            note: effective_note,
             velocity,
-        );
-        synth.playback.note_is_on = true;
-        synth.playback.note_generation = synth.playback.note_generation.wrapping_add(1);
+        });
     }
+
+    let note_is_on = if needs_on {
+        true
+    } else if needs_off {
+        false
+    } else {
+        synth.playback.note_is_on
+    };
 
     payload.note = Some(effective_note);
     payload.raw_note = Some(raw_note);
     payload.hue = Some(hue);
     payload.muted = !in_range;
+
+    ArticulationPlan {
+        messages,
+        state: ArticulationState::Mono {
+            note: effective_note,
+            note_is_on,
+            active_note: in_range,
+        },
+    }
 }
 
-/// Processes a pixel in polyphonic mode: each enabled R/G/B channel generates
+/// Plans a pixel in polyphonic mode: each enabled R/G/B channel generates
 /// its own independent note, forming a chord of 1 to 3 notes. `retrigger`
 /// forces a re-articulation of every enabled voice on each pixel (used when
-/// note lengths are enabled, see process_monophonic). `manual_mute` silences
+/// note lengths are enabled, see `plan_monophonic`). `manual_mute` silences
 /// the pixel by hand (rest): no voice is sounded, like a manually silenced
 /// pixel.
 #[allow(clippy::too_many_arguments)] // flat by design: the pixel context is threaded explicitly
-fn process_polyphonic(
-    synth: &mut Synth,
-    midi: &MidiState,
+fn plan_polyphonic(
+    synth: &Synth,
     note_range_bounds: &[(u8, u8); 3],
     r: u8,
     g: u8,
@@ -337,7 +382,7 @@ fn process_polyphonic(
     payload: &mut PixelTick,
     retrigger: bool,
     manual_mute: bool,
-) {
+) -> ArticulationPlan {
     let channel_values = [r, g, b];
     let global_in_range = !manual_mute;
 
@@ -360,21 +405,13 @@ fn process_polyphonic(
         }
     }
 
-    let port = synth.config.midi_port;
-    let channel = synth.config.channel;
     let plan = plan_poly_voices(&synth.playback.poly_voices, desired, retrigger);
+    let mut messages = Vec::with_capacity(plan.note_offs.len() + plan.note_ons.len());
     for &note in &plan.note_offs {
-        midi.note_off(port, channel, note);
+        messages.push(NoteMessage::Off { note });
     }
     for &note in &plan.note_ons {
-        midi.note_on(port, channel, note, velocity);
-    }
-    if !plan.note_ons.is_empty() {
-        synth.playback.note_generation = synth.playback.note_generation.wrapping_add(1);
-    }
-    for (i, voice) in synth.playback.poly_voices.iter_mut().enumerate() {
-        voice.note = notes[i];
-        voice.note_is_on = plan.sounding[i];
+        messages.push(NoteMessage::On { note, velocity });
     }
 
     let voices_payload = (0..3)
@@ -386,11 +423,17 @@ fn process_polyphonic(
         })
         .collect();
 
-    // global active_note: true if at least one voice is sounding (useful for the highlight/UI)
-    synth.playback.active_note = synth.playback.poly_voices.iter().any(|v| v.note_is_on);
-
     payload.voices = Some(voices_payload);
     payload.muted = !global_in_range;
+
+    ArticulationPlan {
+        messages,
+        state: ArticulationState::Poly {
+            notes,
+            sounding: plan.sounding,
+            active_note: plan.sounding.iter().any(|&on| on),
+        },
+    }
 }
 
 /// MIDI messages of one polyphonic step, and the resulting `note_is_on`
@@ -836,6 +879,50 @@ fn schedule_note_offs(app: &AppHandle, synth: &Synth, delay: Duration, skip_if_p
     });
 }
 
+/// Delay of the per-synth note offset: `percent` % of the synth's own step
+/// (one metronome beat divided by its tempo ratio — ratio 2 halves the step,
+/// ratio 1/2 doubles it). Rounded to the nanosecond; 0 % is exactly zero.
+fn note_offset_delay(percent: u8, beat_ns: u64, step_ratio: f64) -> Duration {
+    let ratio = if step_ratio.is_finite() && step_ratio > 0.0 {
+        step_ratio
+    } else {
+        1.0
+    };
+    let step_ns = beat_ns as f64 / ratio;
+    let delay_ns = step_ns * percent.min(50) as f64 / 100.0;
+    Duration::from_nanos(delay_ns.round().max(0.0) as u64)
+}
+
+/// Queues the Note Off of a deferred articulation from its resulting state
+/// (the live flags are not updated yet: they are applied with the delayed
+/// messages). Used by the pizzicato gate and the manual step.
+#[allow(clippy::too_many_arguments)] // flat by design: the routing and state are threaded explicitly
+fn schedule_state_note_offs(
+    app: &AppHandle,
+    synth_uid: u64,
+    generation: u32,
+    port: usize,
+    channel: u8,
+    state: &ArticulationState,
+    delay: Duration,
+    skip_if_playing: bool,
+) {
+    let (mono, poly) = state.gate_notes();
+    if mono.is_none() && poly.is_empty() {
+        return;
+    }
+    app.state::<GateState>().schedule(GateOff {
+        synth_uid,
+        generation,
+        port,
+        channel,
+        mono,
+        poly,
+        deadline: Instant::now() + delay,
+        skip_if_playing,
+    });
+}
+
 /// Global configuration values read by every step, snapshotted once per
 /// wake before the image and synth locks are taken: the config lock is
 /// never held under them (see locks.rs), so a config save on disk can no
@@ -847,19 +934,25 @@ struct TickConfig {
     time_signature: TimeSignature,
     accent_levels: AccentLevels,
     launch_quantize: LaunchQuantize,
+    /// Duration of one beat of the metronome, in nanoseconds (the unit the
+    /// synth step is derived from for the note offset).
+    beat_ns: u64,
 }
 
 impl TickConfig {
     fn read(app: &AppHandle) -> Self {
         let config = app.state::<ConfigState>();
         let config = config.config.lock_safe();
-        let launch_quantize = app.state::<MetronomeState>().launch_quantize();
+        let metronome = app.state::<MetronomeState>();
+        let launch_quantize = metronome.launch_quantize();
+        let bpm = metronome.bpm.load(Ordering::Relaxed);
         Self {
             note_range_bounds: config.note_range_bounds,
             gate_ms: config.pizzicato_gate_ms,
             time_signature: config.time_signature,
             accent_levels: config.accent_levels,
             launch_quantize,
+            beat_ns: wake_period_ns(bpm) * WAKES_PER_BEAT,
         }
     }
 }
@@ -890,6 +983,11 @@ struct StepOutcome {
     /// Duration of the played pixel, in the synth's own beats, when the
     /// note-lengths feature is enabled. `None` otherwise.
     length: Option<f64>,
+    /// When the note offset deferred this articulation, the generation that
+    /// tags it and its resulting playback state. Used by the manual step to
+    /// schedule the sustained Note Off against the notes that will sound,
+    /// not the ones still in the live flags.
+    deferred: Option<(u32, ArticulationState)>,
 }
 
 /// Result of the play-pattern gate for one step.
@@ -1232,52 +1330,108 @@ fn step_synth_once(
         pattern_step: gate.enabled.then_some(gate.step),
     };
 
-    match synth.config.mode {
-        SynthMode::Monophonic => {
-            process_monophonic(
-                synth,
-                midi,
-                &note_range_bounds,
-                r,
-                g,
-                b,
-                velocity,
-                &mut payload,
-                retrigger,
-                muted,
-            );
-        }
-        SynthMode::Polyphonic => {
-            process_polyphonic(
-                synth,
-                midi,
-                &note_range_bounds,
-                r,
-                g,
-                b,
-                velocity,
-                &mut payload,
-                retrigger,
-                muted,
-            );
-        }
-    }
+    let plan = match synth.config.mode {
+        SynthMode::Monophonic => plan_monophonic(
+            synth,
+            &note_range_bounds,
+            r,
+            g,
+            b,
+            velocity,
+            &mut payload,
+            retrigger,
+            muted,
+        ),
+        SynthMode::Polyphonic => plan_polyphonic(
+            synth,
+            &note_range_bounds,
+            r,
+            g,
+            b,
+            velocity,
+            &mut payload,
+            retrigger,
+            muted,
+        ),
+    };
 
-    // Pizzicato: with the sustain disabled, release the notes right after
-    // their articulation. Without a minimum gate the Note Off is sent
-    // immediately (historical behavior): the instrument's natural decay
-    // shapes the tail, and clearing note_is_on makes every following pixel
-    // re-articulate. With a minimum gate the Note Off is deferred by
-    // `pizzicato_gate_ms` through the scheduler, so a software synth whose
-    // envelope needs time to rise produces a real pluck; the note_is_on
-    // flags stay set and the forced retrigger above turns the previous note
-    // off (bumping the generation, cancelling the stale gate). The playback
-    // rhythm is unchanged: note lengths still pace the pixels.
-    if !synth.config.note_sustain {
-        if gate_ms == 0 {
-            synth.release_notes(midi);
-        } else {
-            schedule_note_offs(app, synth, Duration::from_millis(gate_ms as u64), false);
+    // Note offset: delay the whole articulation (the previous Note Offs and
+    // the new Note Ons) by a share of the synth's own step. A step that
+    // plays no note (chance, manual silence) is never delayed, and a zero
+    // offset takes the historical immediate path — strictly unchanged.
+    let step_ratio = timing.map_or(synth.config.tempo_ratio, |t| t.step_ratio);
+    let offset = note_offset_delay(synth.config.note_offset, tick.beat_ns, step_ratio);
+    let deferred = !offset.is_zero() && plan.has_note_ons();
+    let mut deferred_state = None;
+
+    if deferred {
+        // The generation is bumped now: a later articulation (or a release)
+        // bumps it again and cancels this pending batch.
+        synth.playback.note_generation = synth.playback.note_generation.wrapping_add(1);
+        let generation = synth.playback.note_generation;
+        let port = synth.config.midi_port;
+        let channel = synth.config.channel;
+        let sustain = synth.config.note_sustain;
+        let skip_if_playing = timing.is_none();
+        let mut messages = plan.messages;
+        let mut state = plan.state;
+
+        // Pizzicato: the release belongs to this delayed articulation. With
+        // a zero gate it rides in the same batch (after the Note Ons); with
+        // a minimum gate it is scheduled at `offset + gate`, against the
+        // notes this articulation will leave sounding.
+        if !sustain {
+            if gate_ms == 0 {
+                let (mono, poly) = state.gate_notes();
+                for note in mono.into_iter().chain(poly) {
+                    messages.push(NoteMessage::Off { note });
+                }
+                state.release();
+            } else {
+                schedule_state_note_offs(
+                    app,
+                    synth.uid,
+                    generation,
+                    port,
+                    channel,
+                    &state,
+                    offset + Duration::from_millis(gate_ms as u64),
+                    skip_if_playing,
+                );
+            }
+        }
+
+        deferred_state = Some((generation, state.clone()));
+        app.state::<GateState>()
+            .schedule_articulation(GateArticulation {
+                synth_uid: synth.uid,
+                generation,
+                port,
+                channel,
+                messages,
+                state,
+                deadline: Instant::now() + offset,
+                skip_if_playing,
+            });
+    } else {
+        apply_plan(synth, midi, plan);
+
+        // Pizzicato: with the sustain disabled, release the notes right after
+        // their articulation. Without a minimum gate the Note Off is sent
+        // immediately (historical behavior): the instrument's natural decay
+        // shapes the tail, and clearing note_is_on makes every following pixel
+        // re-articulate. With a minimum gate the Note Off is deferred by
+        // `pizzicato_gate_ms` through the scheduler, so a software synth whose
+        // envelope needs time to rise produces a real pluck; the note_is_on
+        // flags stay set and the forced retrigger above turns the previous note
+        // off (bumping the generation, cancelling the stale gate). The playback
+        // rhythm is unchanged: note lengths still pace the pixels.
+        if !synth.config.note_sustain {
+            if gate_ms == 0 {
+                synth.release_notes(midi);
+            } else {
+                schedule_note_offs(app, synth, Duration::from_millis(gate_ms as u64), false);
+            }
         }
     }
 
@@ -1302,13 +1456,14 @@ fn step_synth_once(
     StepOutcome {
         played: true,
         length: note_length,
+        deferred: deferred_state,
     }
 }
 
 /// Musical cycle of a per-synth tempo ratio, in master beats: the smallest
 /// `q` (1-8) such that `ratio * q` is a whole number of steps, i.e. after `q`
 /// master beats the synth's steps realign on the beat. The UI ratios are
-/// simple fractions (1/2, 2/3, 3/4, 1, 5/4, 4/3, 3/2) whose stored decimals
+/// simple fractions (1/2, 2/3, 3/4, 1, 4/3, 3/2, 2) whose stored decimals
 /// (0.66, 1.33) are approximations, hence the tolerance. Falls back to 1 when
 /// no small cycle fits (arbitrary hand-edited ratio).
 fn ratio_cycle_beats(ratio: f64) -> u64 {
@@ -2496,8 +2651,8 @@ fn tick_synth(
         // Note lengths enabled: the played pixel occupies exactly its
         // note's duration. Rewind the accumulator so the next pixel is due
         // after `length_beats` beats of the synth's own tempo — keeping
-        // the overshoot of this step, so a ratio off the wake grid (4/3,
-        // 5/4...) does not drift against the master over time.
+        // the overshoot of this step, so a ratio off the wake grid (4/3...)
+        // does not drift against the master over time.
         synth.playback.tempo_accumulator = 1.0 - length_beats + carry;
     }
 }
@@ -2956,9 +3111,11 @@ pub fn step_synth(
     // duration, so schedule their Note Off: the pixel's note length when
     // note lengths are enabled, otherwise the synth's regular step period,
     // both scaled by the tempo ratio (e.g. ratio 0.5 = twice the metronome
-    // period). In pizzicato the gate scheduler (or the immediate Note Off
-    // when the gate is 0) already released them. A step skipped by the play
-    // pattern (a rest) leaves the sounding notes untouched.
+    // period) and shifted by the note offset (the notes started that much
+    // late, so their release must move by the same delay). In pizzicato the
+    // gate scheduler (or the immediate Note Off when the gate is 0) already
+    // released them. A step skipped by the play pattern (a rest) leaves the
+    // sounding notes untouched.
     if outcome.played && synth.config.note_sustain {
         let ratio = if synth.config.tempo_ratio > 0.0 {
             synth.config.tempo_ratio
@@ -2967,7 +3124,21 @@ pub fn step_synth(
         };
         let beats = outcome.length.unwrap_or(1.0);
         let step_ns = ((beat_ns as f64) * beats / ratio).round().max(1.0) as u64;
-        schedule_note_offs(&app, synth, Duration::from_nanos(step_ns), true);
+        let delay = Duration::from_nanos(step_ns)
+            + note_offset_delay(synth.config.note_offset, beat_ns, ratio);
+        match &outcome.deferred {
+            Some((generation, state)) => schedule_state_note_offs(
+                &app,
+                synth.uid,
+                *generation,
+                synth.config.midi_port,
+                synth.config.channel,
+                state,
+                delay,
+                true,
+            ),
+            None => schedule_note_offs(&app, synth, delay, true),
+        }
     }
     Ok(())
 }
@@ -4003,15 +4174,15 @@ mod tests {
 
     #[test]
     fn ratio_cycle_matches_the_ui_fractions() {
-        // 1/2, 2/3, 3/4, 1, 5/4, 4/3, 3/2 (0.66/1.33 are their decimals)
+        // 1/2, 2/3, 3/4, 1, 4/3, 3/2, 2 (0.66/1.33 are their decimals)
         let cases = [
             (0.5, 2),
             (0.66, 3),
             (0.75, 4),
             (1.0, 1),
-            (1.25, 4),
             (1.33, 3),
             (1.5, 2),
+            (2.0, 1),
         ];
         for (ratio, cycle) in cases {
             assert_eq!(ratio_cycle_beats(ratio), cycle, "ratio {ratio}");
@@ -4027,7 +4198,7 @@ mod tests {
         assert_eq!(quantize_period_wakes(1.0, TimeSignature::FourFour), 48);
         assert_eq!(quantize_period_wakes(0.5, TimeSignature::FourFour), 48);
         assert_eq!(quantize_period_wakes(0.75, TimeSignature::FourFour), 48);
-        assert_eq!(quantize_period_wakes(1.25, TimeSignature::FourFour), 48);
+        assert_eq!(quantize_period_wakes(2.0, TimeSignature::FourFour), 48);
         assert_eq!(
             quantize_period_wakes(2.0 / 3.0, TimeSignature::FourFour),
             72
@@ -4059,7 +4230,7 @@ mod tests {
             (0.5, 48u64),
             (0.75, 48),
             (1.0, 48),
-            (1.25, 48),
+            (2.0, 48),
             (1.5, 48),
             (2.0 / 3.0, 72),
             (4.0 / 3.0, 72),
@@ -4108,7 +4279,7 @@ mod tests {
     fn quantize_anchors_a_step_on_every_period_boundary() {
         // Started off-grid (beat 1), the first boundary must pull the grid
         // onto it, then a step lands on every later boundary — for every UI
-        // ratio, including 5/4 whose step spacing is not a whole wake.
+        // ratio, including 4/3 whose cycle spans several beats.
         for &ratio in &crate::state::TEMPO_RATIOS {
             let period = quantize_period_wakes(ratio, TimeSignature::FourFour);
             let steps = simulate_quantized(
@@ -4126,9 +4297,9 @@ mod tests {
                 boundary += period;
             }
         }
-        // Ratios whose step spacing is a whole number of wakes keep uniform
-        // gaps after the first correction (5/4 = 9.6 wakes alternates 9/10).
-        for &ratio in &[0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5] {
+        // The offered ratios all step on a whole number of wakes, so the gaps
+        // stay uniform after the first correction.
+        for &ratio in &[0.5, 2.0 / 3.0, 0.75, 1.0, 4.0 / 3.0, 1.5, 2.0] {
             let period = quantize_period_wakes(ratio, TimeSignature::FourFour);
             let steps = simulate_quantized(
                 ratio,
@@ -4143,6 +4314,58 @@ mod tests {
                 "ratio {ratio}: gaps not uniform, got {gaps:?}"
             );
         }
+    }
+
+    #[test]
+    fn ratio_two_quantizes_on_the_bar_with_six_wake_steps() {
+        // Ratio 2: two steps per beat = one every 6 wakes. The bar (48 wakes
+        // in 4/4) is a whole number of steps, so the quantize period is the
+        // bar and a step lands on each boundary.
+        assert_eq!(quantize_period_wakes(2.0, TimeSignature::FourFour), 48);
+        assert!((quantized_ratio(2.0, 48) - 2.0).abs() < 1e-12);
+        let steps = simulate_quantized(2.0, TimeSignature::FourFour, 0, 97);
+        for boundary in (0..=96).step_by(48) {
+            assert!(steps.contains(&boundary), "no step on boundary {boundary}");
+        }
+        let gaps: Vec<u64> = steps.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.iter().all(|&gap| gap == 6), "gaps: {gaps:?}");
+    }
+
+    // --- Per-synth note offset ---
+
+    #[test]
+    fn note_offset_delay_is_a_share_of_the_synth_step() {
+        let beat_ns = 500_000_000; // 120 BPM
+                                   // 0 % is exactly no delay: the historical behavior
+        assert_eq!(note_offset_delay(0, beat_ns, 1.0), Duration::ZERO);
+        // A share of one beat at ratio 1
+        assert_eq!(
+            note_offset_delay(10, beat_ns, 1.0),
+            Duration::from_millis(50)
+        );
+        assert_eq!(
+            note_offset_delay(50, beat_ns, 1.0),
+            Duration::from_millis(250)
+        );
+        // Ratio 2 halves the synth's step, so the delay halves too
+        assert_eq!(
+            note_offset_delay(50, beat_ns, 2.0),
+            Duration::from_millis(125)
+        );
+        // Ratio 1/2 doubles the step
+        assert_eq!(
+            note_offset_delay(10, beat_ns, 0.5),
+            Duration::from_millis(100)
+        );
+        // Defensive ratio and percent bounds
+        assert_eq!(
+            note_offset_delay(10, beat_ns, 0.0),
+            Duration::from_millis(50)
+        );
+        assert_eq!(
+            note_offset_delay(200, beat_ns, 1.0),
+            Duration::from_millis(250)
+        );
     }
 
     // --- Chance (random play probability) ---
@@ -4354,16 +4577,19 @@ mod tests {
     }
 
     #[test]
-    fn normalize_tempo_ratio_snaps_the_legacy_decimals() {
+    fn normalize_tempo_ratio_snaps_to_the_nearest_offered_fraction() {
         use crate::state::normalize_tempo_ratio;
         assert_eq!(normalize_tempo_ratio(0.66), 2.0 / 3.0);
         assert_eq!(normalize_tempo_ratio(1.33), 4.0 / 3.0);
         assert_eq!(normalize_tempo_ratio(0.75), 0.75);
         assert_eq!(normalize_tempo_ratio(0.1), 0.5);
-        assert_eq!(normalize_tempo_ratio(9.0), 1.5);
+        assert_eq!(normalize_tempo_ratio(9.0), 2.0);
         assert_eq!(normalize_tempo_ratio(f64::NAN), 1.0);
-        // An arbitrary hand-edited ratio far from every fraction is kept
-        assert_eq!(normalize_tempo_ratio(0.9), 0.9);
+        // 5/4 is no longer offered: it snaps to the nearest fraction
+        assert_eq!(normalize_tempo_ratio(1.25), 4.0 / 3.0);
+        // An arbitrary hand-edited ratio is brought to the nearest fraction
+        assert_eq!(normalize_tempo_ratio(0.9), 1.0);
+        assert_eq!(normalize_tempo_ratio(2.0), 2.0);
     }
 
     // --- Polyphonic note sharing ---

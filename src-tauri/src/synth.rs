@@ -205,10 +205,18 @@ pub fn rewind_synth(synth: &mut Synth) {
 }
 
 #[tauri::command]
-pub fn reset_synth_cursor(id: u32, state: State<SynthState>) -> Result<(), AppError> {
+pub fn reset_synth_cursor(
+    id: u32,
+    state: State<SynthState>,
+    midi_state: State<MidiState>,
+) -> Result<(), AppError> {
     let mut synths = state.synths.lock_safe();
     match synths.get_mut(&id) {
         Some(synth) => {
+            // Rewinding drops any note still sounding (and, through the
+            // generation bump, any deferred articulation waiting on the
+            // note offset): the next step starts from a clean transport.
+            synth.release_notes(&midi_state);
             rewind_synth(synth);
             Ok(())
         }
@@ -841,6 +849,25 @@ pub fn set_synth_chance_probability(
     match synths.get_mut(&id) {
         Some(synth) => {
             synth.config.chance_probability = probability.clamp(1, 100);
+            Ok(())
+        }
+        None => Err(synth_not_found(id)),
+    }
+}
+
+/// Sets the per-synth note offset, in percent of the synth's own step (0–50;
+/// 0 = no delay, the historical behavior). The notes of each step are
+/// emitted that much late, and their Note Off moves by the same delay.
+#[tauri::command]
+pub fn set_synth_note_offset(
+    id: u32,
+    offset: u8,
+    state: State<SynthState>,
+) -> Result<(), AppError> {
+    let mut synths = state.synths.lock_safe();
+    match synths.get_mut(&id) {
+        Some(synth) => {
+            synth.config.note_offset = offset.min(50);
             Ok(())
         }
         None => Err(synth_not_found(id)),
@@ -1672,6 +1699,7 @@ mod tests {
         {
             let src = synths.get_mut(&1).unwrap();
             src.config.tempo_ratio = 0.5;
+            src.config.note_offset = 25;
             src.config.mode = SynthMode::Polyphonic;
             src.config.volume = 64;
             src.config.hue_shift = 200;
@@ -1694,6 +1722,7 @@ mod tests {
 
         let dst = synths.get(&2).unwrap();
         assert_eq!(dst.config.tempo_ratio, 0.5);
+        assert_eq!(dst.config.note_offset, 25);
         assert!(matches!(dst.config.mode, SynthMode::Polyphonic));
         assert_eq!(dst.config.volume, 64);
         assert_eq!(dst.config.hue_shift, 200);

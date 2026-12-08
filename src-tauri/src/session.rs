@@ -1111,6 +1111,7 @@ mod tests {
         let mut entry = session_synth(1);
         entry.settings.channel = 99;
         entry.settings.tempo_ratio = 1.33;
+        entry.settings.note_offset = 250;
         entry.settings.note_lengths = vec![];
         entry.settings.chance_probability = 250;
         entry.name = Some("   ".into());
@@ -1125,6 +1126,7 @@ mod tests {
         let synth = &restored[0].synth;
         assert_eq!(synth.config.channel, 15);
         assert_eq!(synth.config.tempo_ratio, 4.0 / 3.0);
+        assert_eq!(synth.config.note_offset, 50);
         assert_eq!(synth.config.note_lengths, vec![NoteLength::Quarter]);
         assert_eq!(synth.config.chance_probability, 100);
         assert_eq!(synth.name, None);
@@ -1154,6 +1156,7 @@ mod tests {
         // A synth with every parameter away from its default
         let mut synth = SynthConfig::default().to_synth(7);
         synth.config.tempo_ratio = 0.5;
+        synth.config.note_offset = 30;
         synth.config.channel = 9;
         synth.config.midi_port = 2;
         synth.config.mode = SynthMode::Polyphonic;
@@ -1221,6 +1224,7 @@ mod tests {
         assert_eq!(restored.program, original.program);
         let s = restored.settings.to_synth(7);
         assert_eq!(s.config.tempo_ratio, synth.config.tempo_ratio);
+        assert_eq!(s.config.note_offset, synth.config.note_offset);
         assert_eq!(s.config.channel, synth.config.channel);
         assert_eq!(s.config.midi_port, synth.config.midi_port);
         assert_eq!(s.config.mode, synth.config.mode);

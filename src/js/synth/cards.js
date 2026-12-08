@@ -367,6 +367,11 @@ export function updateHueRuler(el) {
 export function applySynthConfig(el, cfg) {
     // Tempo
     el.querySelector('.synth-tempo').value = tempoRatioOption(cfg.tempo_ratio);
+    // Note offset (percent of the synth's own step, 0–50 by steps of 5)
+    const noteOffset = Number.isFinite(cfg.note_offset)
+        ? Math.min(50, Math.max(0, Math.round(cfg.note_offset / 5) * 5))
+        : 0;
+    el.querySelector('.synth-note-offset').value = String(noteOffset);
     // MIDI channel
     el.querySelector('.synth-channel').value = String(cfg.channel);
     // Mode (monophonic / polyphonic)
@@ -1151,6 +1156,22 @@ export function createSynthElement(id, cfg = null) {
         invoke('set_synth_quantize', { id, enabled })
             .catch(err => console.error('Error in set_synth_quantize:', err));
     });
+
+    // ---- Note offset: fixed delay of each step's notes, in percent of the
+    // synth's own step. Safe to change while playing: the metronome reads it
+    // live on the next step, and a zero value is the historical behavior.
+    const noteOffsetInput = el.querySelector('.synth-note-offset');
+    noteOffsetInput.addEventListener('change', () => {
+        const raw = Math.round(Number(noteOffsetInput.value));
+        const offset = Number.isFinite(raw)
+            ? Math.min(50, Math.max(0, Math.round(raw / 5) * 5))
+            : 0;
+        noteOffsetInput.value = String(offset);
+        invoke('set_synth_note_offset', { id, offset })
+            .catch(err => console.error('Error in set_synth_note_offset:', err));
+    });
+    // Vertical click-and-drag, stepped by 5 like the field's own step.
+    attachVerticalDrag(noteOffsetInput, { min: 0, max: 50, step: 5, defaultValue: 0 });
 
     // ---- Chance: random play probability per step ----
     // The toggle enables the draw; the number input sets the play

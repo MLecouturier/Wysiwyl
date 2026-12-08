@@ -68,3 +68,13 @@ test('the backend ratio selects the nearest option, legacy decimals included', (
         assert.equal(parseTempoRatio(label), value);
     }
 });
+
+test('the tempo select offers the new fraction list', () => {
+    assert.deepEqual(
+        TEMPO_RATIOS.map(([label]) => label),
+        ['1/2', '2/3', '3/4', '1', '4/3', '3/2', '2'],
+    );
+    // A ratio removed from the list snaps to its nearest neighbour
+    assert.equal(tempoRatioOption(1.25), '4/3');
+    assert.equal(tempoRatioOption(2), '2');
+});
