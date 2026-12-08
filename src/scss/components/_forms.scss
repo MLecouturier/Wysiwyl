@@ -37,7 +37,7 @@ select {
     border: 1px solid $color-border;
     border-radius: $border-radius-base;
     padding: .25rem .5rem;
-    font-size: 1rem;
+    font-size: .875rem;
     cursor: pointer;
 
     &:hover { border-color: $color-accent; }
