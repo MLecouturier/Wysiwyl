@@ -5913,7 +5913,7 @@ dependencies = [
 
 [[package]]
 name = "wysiwyl"
-version = "2.22.1"
+version = "2.22.2"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
