@@ -31,12 +31,13 @@ const MIRROR_LABEL = 'mirror';
 // the eye buttons.
 const MIRROR_ZONES_MODES = ['all', 'active', 'none'];
 
-// Snapshot of the currently displayed surfaces, downscaled for the
-// projection: photographic content (the original) ships as JPEG for
-// fluidity — the full-resolution RGBA would be tens of MB per frame
-// through IPC — while the processed grid ships as PNG so the cells stay
-// crisp on the projector.
-const MIRROR_SNAPSHOT_MAX_W = 1600;
+// Longest side of a surface snapshot sent to the projection: photographic
+// content (the original) ships as JPEG for fluidity — the full-resolution
+// RGBA would be tens of MB per frame through IPC — while the processed grid
+// ships as PNG so the cells stay crisp on the projector. That snapshot is
+// encoded by the backend with the render itself, so this cap is handed to
+// it (see image_processing.rs) and both sides agree on the size.
+export const MIRROR_SNAPSHOT_MAX_W = 1600;
 
 // Trailing throttle: live manipulations (transform sliders) repaint far
 // faster than IPC needs to carry them — ~30 fps keeps the mirror fluid.
@@ -93,11 +94,13 @@ export function createMirror({
     let lastZoomJson = null;
     let lastLayersTop = null;
 
-    // Full-resolution copy of the processed grid pixels, repainted on
-    // each push before the downscale (the snapshot is downscaled from
-    // here, never from the main viewer's canvases: they may carry the
-    // transient transform preview the mirror must not show).
+    // Fallback snapshot encoder, only used when the backend did not ship a
+    // snapshot with the render (a render issued before the projection
+    // opened): the grid pixels are painted into `gridCanvas`, then
+    // downscaled into `scaledCanvas`. Both are reused across pushes — one
+    // canvas allocation per LFO frame would churn GPU memory for nothing.
     const gridCanvas = document.createElement('canvas');
+    const scaledCanvas = document.createElement('canvas');
 
     // Identity of the last original pushed to the mirror: the base64
     // PNG is replaced wholesale on every load/reshape, so a reference
@@ -329,39 +332,55 @@ export function createMirror({
         return lastOriginalSnapshot;
     }
 
-    // Processed snapshot: PNG downscale of the committed grid render (the
-    // transform preview is deliberately ignored — the mirror keeps showing
-    // the committed image until the reshape is applied). Deduplicated by
-    // pixel-buffer reference: every render replaces it wholesale.
+    // Fallback encoder: the backend normally ships the ready-to-project data
+    // URL with the render (see processedSnapshot), so this only runs for a
+    // render issued before the projection opened. Nearest-neighbour downscale
+    // and PNG, exactly like the backend's own snapshot.
+    function encodeProcessedSnapshot(pixels) {
+        if (gridCanvas.width !== pixels.width) gridCanvas.width = pixels.width;
+        if (gridCanvas.height !== pixels.height) gridCanvas.height = pixels.height;
+        gridCanvas.getContext('2d').putImageData(
+            new ImageData(pixels.rgba, pixels.width, pixels.height), 0, 0);
+
+        const scale = Math.min(1, MIRROR_SNAPSHOT_MAX_W / pixels.width);
+        const cw = Math.max(1, Math.round(pixels.width * scale));
+        const ch = Math.max(1, Math.round(pixels.height * scale));
+        let source = gridCanvas;
+        if (cw !== pixels.width || ch !== pixels.height) {
+            if (scaledCanvas.width !== cw) scaledCanvas.width = cw;
+            if (scaledCanvas.height !== ch) scaledCanvas.height = ch;
+            const ctx = scaledCanvas.getContext('2d');
+            ctx.clearRect(0, 0, cw, ch);
+            ctx.imageSmoothingEnabled = false; // grid cells stay crisp blocks
+            ctx.drawImage(gridCanvas, 0, 0, cw, ch);
+            source = scaledCanvas;
+        }
+        return {
+            src: source.toDataURL('image/png'),
+            lossy: false, // grid render: the mirror displays it pixelated
+            w: cw,
+            h: ch,
+        };
+    }
+
+    // Processed snapshot: the committed grid render (the transform preview is
+    // deliberately ignored — the mirror keeps showing the committed image
+    // until the reshape is applied). The backend encodes the projection PNG
+    // with that very render, so the hot path stores the data URL untouched;
+    // deduplicated by pixel-buffer reference, every render replacing it
+    // wholesale.
     function processedSnapshot(state) {
         const pixels = state.processedPixels;
         if (!pixels) return null;
         if (pixels !== lastProcessedPixels) {
-            if (gridCanvas.width !== pixels.width) gridCanvas.width = pixels.width;
-            if (gridCanvas.height !== pixels.height) gridCanvas.height = pixels.height;
-            gridCanvas.getContext('2d').putImageData(
-                new ImageData(pixels.rgba, pixels.width, pixels.height), 0, 0);
-
-            const scale = Math.min(1, MIRROR_SNAPSHOT_MAX_W / pixels.width);
-            const cw = Math.max(1, Math.round(pixels.width * scale));
-            const ch = Math.max(1, Math.round(pixels.height * scale));
-
-            const offCanvas = document.createElement('canvas');
-            offCanvas.width = cw;
-            offCanvas.height = ch;
-            const ctx = offCanvas.getContext('2d');
-            ctx.imageSmoothingEnabled = false; // grid cells stay crisp blocks
-            ctx.drawImage(gridCanvas, 0, 0, cw, ch);
-
+            lastProcessedPixels = pixels;
             lastProcessedSnapshot = {
-                src: offCanvas.toDataURL('image/png'),
-                lossy: false, // grid render: the mirror displays it pixelated
-                w: cw,
-                h: ch,
+                ...(state.processedSnapshot
+                    ? { src: state.processedSnapshot, lossy: false, w: pixels.width, h: pixels.height }
+                    : encodeProcessedSnapshot(pixels)),
                 gridW: state.gridW,
                 gridH: state.gridH,
             };
-            lastProcessedPixels = pixels;
         }
         return lastProcessedSnapshot;
     }

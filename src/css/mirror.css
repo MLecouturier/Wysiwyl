@@ -15,6 +15,7 @@ body {
   background-color: #000;
 }
 
+.mirror-bottom,
 .mirror-top {
   position: absolute;
   inset: 0;

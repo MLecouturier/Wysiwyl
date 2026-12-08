@@ -198,6 +198,14 @@ export function clearTrails() {
     trailBuffers.clear();
 }
 
+// Whether a pushed grid invalidates the recorded cells: only a dimension
+// change does. The processed grid is re-pushed on every re-render — an
+// image LFO does so at ~30 fps during playback — and such a repaint must
+// keep the trails (and the frontline's movement axis) intact.
+export function gridChanged(prevW, prevH, nextW, nextH) {
+    return prevW !== nextW || prevH !== nextH;
+}
+
 // The buffered cells of one synth, oldest first (the painters and the
 // tests read it; the buffer itself stays private).
 export function getTrail(id) {

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {
     EFFECTS, NO_EFFECT, TRAIL_MAX_CELLS,
     getEffect, effectOrDefault, defaultOptions, sanitizeOptions,
-    updateTrail, clearTrails, getTrail, trailReveal, lineReveal,
+    updateTrail, clearTrails, gridChanged, getTrail, trailReveal, lineReveal,
 } from '../src/js/mirror/effects.js';
 
 test('the registry holds unique ids and the no-op effect first', () => {
@@ -205,4 +205,40 @@ test('lineReveal fades toward both ends and keeps the cursor cell full', () => {
     assert.equal(lineReveal(0, 20, 100), 1);
     const mid = lineReveal(10, 20, 100);
     assert.ok(mid > 0.45 && mid < 0.55, `mid ramp ${mid} out of range`);
+});
+
+test('gridChanged only reports a dimension change', () => {
+    // An image repaint at the same dimensions (the ~30 fps LFO refresh
+    // during playback) must not invalidate the trails
+    assert.equal(gridChanged(10, 10, 10, 10), false);
+    assert.equal(gridChanged(10, 10, 12, 10), true);
+    assert.equal(gridChanged(10, 10, 10, 12), true);
+});
+
+test('a plain image repaint leaves the trail and its axis untouched', () => {
+    clearTrails();
+    updateTrail([{ id: 1, cursor: 3, color: '#f00', w: 10, h: 10 }]);
+    updateTrail([{ id: 1, cursor: 4, color: '#f00', w: 10, h: 10 }]);
+    // The mirror re-pushes the processed grid while an image LFO plays:
+    // the identical cursor set adds no visit and keeps the movement axis
+    updateTrail([{ id: 1, cursor: 4, color: '#f00', w: 10, h: 10 }]);
+    assert.deepEqual(getTrail(1).map(v => v.cell), [3, 4]);
+    assert.equal(getTrail(1)[1].axis, 'h');
+    clearTrails();
+});
+
+test('re-seeding after a grid reshape anchors the effect on the cursor', () => {
+    // A reshape drops the stale cells, then the current cursors re-seed the
+    // trail: its newest visit is exactly the playhead, so the frontline is
+    // drawn on the cursor cell right away.
+    clearTrails();
+    updateTrail([{ id: 1, cursor: 7, color: '#f00', w: 10, h: 10 }]);
+    updateTrail([{ id: 1, cursor: 8, color: '#f00', w: 10, h: 10 }]);
+    clearTrails();
+    assert.deepEqual(getTrail(1), []);
+    updateTrail([{ id: 1, cursor: 42, color: '#f00', w: 12, h: 12 }]);
+    const buf = getTrail(1);
+    assert.equal(buf[buf.length - 1].cell, 42);
+    assert.equal(buf[buf.length - 1].w, 12);
+    clearTrails();
 });

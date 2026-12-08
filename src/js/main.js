@@ -21,7 +21,7 @@ import {
 import { installInputStepper, setTrackpadThreshold } from './audio/stepper.js';
 import { createTimeSignature, createLaunchQuantize } from './audio/metronome.js';
 import { createMetronome, clampBpm } from './audio/metronome.js';
-import { createMirror } from './mirror/window.js';
+import { createMirror, MIRROR_SNAPSHOT_MAX_W } from './mirror/window.js';
 import { createMirrorEffectControls } from './mirror/controls.js';
 import { createSessionState, imageNameFromFileName, sessionHasContent, canSaveSession } from './session/session.js';
 import { setSynthColors, setNoteRangeBounds, setScales, refreshScaleSelects, syncSynthScaleWithConfig } from './synth/model.js';
@@ -1032,6 +1032,7 @@ const mirror = createMirror({
         gridW: viewer.gridW,
         gridH: viewer.gridH,
         processedPixels: viewer.processedPixels,
+        processedSnapshot: viewer.processedSnapshot,
         originalPng: viewer.originalPng,
         origWidth: viewer.origWidth,
         origHeight: viewer.origHeight,
@@ -1103,6 +1104,9 @@ appEvents.on('viewer-zoom-changed', () => {
 // mirror is created above).
 configureImageEditor({
     isMirrorOpen: () => mirror.isOpen(),
+    // Size of the projection snapshot the backend encodes with each render
+    // while the mirror is open (see apply_image_adjustments / buildParams)
+    mirrorSnapshotMaxW: MIRROR_SNAPSHOT_MAX_W,
 });
 
 // ---------- Init ----------

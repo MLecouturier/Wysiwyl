@@ -151,19 +151,27 @@ export function complementInRange(value, min, max) {
     return min + max - value;
 }
 
-// Decodes the raw IPC format the backend uses for processed images:
-// an 8-byte header (width and height as little-endian u32) followed by
-// the flat RGBA bytes. Pure, no DOM.
+// Decodes the raw IPC format the backend uses for processed images: a
+// 12-byte header (width, height and snapshot length as little-endian u32)
+// followed by the flat RGBA bytes, then the optional ASCII data URL of the
+// projection snapshot the backend encoded for the mirror (downscaled PNG,
+// null when there is none). Pure, no DOM.
 
 export function decodePixelResponse(buf) {
     const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const width = view.getUint32(0, true);
     const height = view.getUint32(4, true);
+    const snapshotLength = view.getUint32(8, true);
+    const rgbaEnd = 12 + width * height * 4;
+    const snapshot = snapshotLength > 0
+        ? new TextDecoder().decode(bytes.subarray(rgbaEnd, rgbaEnd + snapshotLength))
+        : null;
     return {
         width,
         height,
-        rgba: new Uint8ClampedArray(bytes.buffer, bytes.byteOffset + 8, width * height * 4),
+        rgba: new Uint8ClampedArray(bytes.buffer, bytes.byteOffset + 12, width * height * 4),
+        snapshot,
     };
 }
 

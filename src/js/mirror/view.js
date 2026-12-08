@@ -6,17 +6,19 @@
 // renders them with the same shared code (geometry.js, effects.js) so
 // the projection matches the main viewer exactly.
 //
-// Layer stack (bottom to top): the <img> with the surface that is not
-// on top, the #mirror-top canvas with the top surface masked by the
-// active effect (alpha mask composited with 'destination-in' — the
-// holes reveal the <img> underneath), the #trail-overlay canvas with the
-// effect's colored layer (blended in 'screen' mode), then the zones and
-// the cursors. Everything runs in this window: the IPC only carries
-// state changes; an animated effect keeps a requestAnimationFrame loop,
-// a non-animated one is repainted on each cursor tick.
+// Layer stack (bottom to top): the #mirror-bottom canvas with the surface
+// that is not on top, the #mirror-top canvas with the top surface masked by
+// the active effect (alpha mask composited with 'destination-in' — the holes
+// reveal the bottom canvas underneath), the #trail-overlay canvas with the
+// effect's colored layer (blended in 'screen' mode), then the zones and the
+// cursors. Both surfaces are drawn from the same decoded snapshot (no second
+// decode, no data URL in the DOM). Everything runs in this window: the IPC
+// only carries state changes; an animated effect keeps a
+// requestAnimationFrame loop, a non-animated one is repainted on each cursor
+// tick.
 import { computeZoomedLayout, drawZones, drawCursorCell, MUTE_GLYPH } from '../core/geometry.js';
 import {
-    effectOrDefault, defaultOptions, sanitizeOptions, updateTrail, clearTrails,
+    effectOrDefault, defaultOptions, sanitizeOptions, updateTrail, clearTrails, gridChanged,
 } from './effects.js';
 import { createCursorLead } from '../synth/cursor-lead.js';
 
@@ -24,11 +26,12 @@ const { emit, listen } = window.__TAURI__.event;
 const { invoke } = window.__TAURI__.core;
 const { getCurrentWindow } = window.__TAURI__.window;
 
-const bottomImage   = document.querySelector('#mirror-bottom');
+const bottomCanvas  = document.querySelector('#mirror-bottom');
 const topCanvas    = document.querySelector('#mirror-top');
 const trailCanvas  = document.querySelector('#trail-overlay');
 const overlay       = document.querySelector('#pixel-overlay');
 const cursorOverlay = document.querySelector('#cursor-overlay');
+const bottomCtx = bottomCanvas.getContext('2d');
 const topCtx = topCanvas.getContext('2d');
 const trailCtx = trailCanvas.getContext('2d');
 
@@ -63,9 +66,7 @@ function drawCursorAhead(id, cursor, w, h) {
     entry.cursor = cursor;
     entry.w = w;
     entry.h = h;
-    updateTrail(cursorData);
-    drawCursorsOverlay();
-    stateChanged();
+    applyCursors(cursorData);
 }
 
 // Viewer zoom/pan mirrored from the main window: the same magnification
@@ -126,18 +127,45 @@ function drawCursorsOverlay() {
     }
 }
 
-// Loads a pushed snapshot into its surface. The decode is asynchronous:
-// the render happens once the image is ready; a token discards a push
-// superseded before its decode completed.
-function setSurface(name, { src, lossy, w, h }) {
+// Single entry point for a new set of playhead positions: the authoritative
+// relay and the cursor lead both go through it, so the cursor layer and the
+// effect trail are always repainted from the same update — a mask hole or a
+// frontline cell can never lag the playhead drawn on screen.
+function applyCursors(cursors) {
+    cursorData = cursors;
+    updateTrail(cursors);
+    drawCursorsOverlay();
+    stateChanged(); // the cursor ticks feed every effect, animated or not
+}
+
+// Two <img> elements per surface, alternated: the one currently displayed is
+// never reused while it is on screen (setting its src would blank it until
+// the next decode) and no Image is allocated per push — the LFO-modulated
+// repaints push a new snapshot ~30 times a second.
+const surfaceImages = {
+    original: [new Image(), new Image()],
+    processed: [new Image(), new Image()],
+};
+
+// Loads a pushed snapshot into its surface. The decode is asynchronous
+// (img.decode, which also keeps drawImage from decoding synchronously); a
+// token discards a push superseded before its decode completed.
+function setSurface(name, { src, lossy }) {
     const token = ++surfaceTokens[name];
-    const img = new Image();
-    img.onload = () => {
-        if (surfaceTokens[name] !== token) return;
-        surfaces[name] = { img, lossy, w, h };
-        stateChanged();
-    };
+    const current = surfaces[name]?.img;
+    const pool = surfaceImages[name];
+    const img = pool.find(el => el !== current) ?? pool[0];
     img.src = src;
+    img.decode()
+        .then(() => {
+            if (surfaceTokens[name] !== token) return; // superseded
+            surfaces[name] = { img, lossy, w: img.naturalWidth, h: img.naturalHeight };
+            stateChanged();
+        })
+        .catch(err => {
+            if (surfaceTokens[name] !== token) return; // aborted by a newer push
+            console.error(`Error while decoding the mirror's ${name} surface:`, err);
+        });
 }
 
 // Paints the active effect's mask (viewport-sized) and returns the mask
@@ -214,28 +242,46 @@ function renderTop() {
     }
 }
 
-// Bottom layer: the other surface, shown as a plain <img>. It is
-// positioned and sized inline to the zoom-aware layout rect (the shared
-// .image-viewer img rule gives it object-fit: contain, like the main
-// viewer's surfaces), so it follows the mirrored zoom exactly like the
-// top canvas and the overlays.
+// What the bottom canvas currently shows (surface identity + geometry): the
+// cursor ticks call stateChanged at playback rate while the bottom layer is
+// static between snapshots, and redrawing a full-viewport canvas on each of
+// them would be wasted work.
+let drawnBottom = null;
+
+// Bottom layer: the other surface, drawn on its own canvas from the snapshot
+// the top layer already decoded — no second decode of the same PNG, and no
+// multi-megabyte data URL in the DOM (the plain <img> it replaces re-decoded
+// every LFO frame). The zoom-aware layout matches the top canvas, so the
+// masked holes reveal the right cells underneath.
 function renderBottom() {
+    const w = bottomCanvas.width;
+    const h = bottomCanvas.height;
+
+    // No `hidden` class on the bottom canvas: a cleared canvas is invisible
+    // anyway, and a display:none one would report a 0×0 size to the resize
+    // pass above (its bitmap would never grow).
     const bottom = topLayer === 'original' ? surfaces.processed : surfaces.original;
     if (!bottom) {
-        bottomImage.classList.add('hidden');
+        if (drawnBottom) {
+            bottomCtx.clearRect(0, 0, w, h);
+            drawnBottom = null;
+        }
         return;
     }
-    bottomImage.classList.remove('hidden');
-    bottomImage.classList.toggle('pixelated', !bottom.lossy);
-    if (bottomImage.src !== bottom.img.src) bottomImage.src = bottom.img.src;
 
-    const layout = layoutIn(overlay.width, overlay.height, gridW, gridH);
-    if (!layout) return;
-    bottomImage.style.position = 'absolute';
-    bottomImage.style.left = `${layout.offsetX}px`;
-    bottomImage.style.top = `${layout.offsetY}px`;
-    bottomImage.style.width = `${layout.renderW}px`;
-    bottomImage.style.height = `${layout.renderH}px`;
+    const z = zoomState;
+    if (drawnBottom
+        && drawnBottom.surface === bottom
+        && drawnBottom.w === w && drawnBottom.h === h
+        && drawnBottom.zoom === z.zoom
+        && drawnBottom.cx === z.centerX && drawnBottom.cy === z.centerY) return;
+
+    const layout = layoutIn(w, h, bottom.w || gridW, bottom.h || gridH);
+    if (!layout) return; // 0×0 canvas: retried on the next resize
+    bottomCtx.clearRect(0, 0, w, h);
+    bottomCtx.imageSmoothingEnabled = bottom.lossy;
+    bottomCtx.drawImage(bottom.img, layout.offsetX, layout.offsetY, layout.renderW, layout.renderH);
+    drawnBottom = { surface: bottom, w, h, zoom: z.zoom, cx: z.centerX, cy: z.centerY };
 }
 
 // The animation loop runs only while the active effect animates on its
@@ -272,6 +318,8 @@ function resizeOverlay() {
     cursorOverlay.height = cursorOverlay.offsetHeight;
     trailCanvas.width  = trailCanvas.offsetWidth;
     trailCanvas.height = trailCanvas.offsetHeight;
+    bottomCanvas.width  = bottomCanvas.offsetWidth;
+    bottomCanvas.height = bottomCanvas.offsetHeight;
     topCanvas.width  = topCanvas.offsetWidth;
     topCanvas.height = topCanvas.offsetHeight;
     drawZonesOverlay();
@@ -283,13 +331,27 @@ listen('mirror:original', (event) => {
     setSurface('original', event.payload);
 });
 
+// The processed grid is re-pushed on every re-render, including the ~30 fps
+// LFO-modulated repaints during playback: only a genuine grid *change*
+// invalidates the recorded cells. A plain repaint keeps the trails (and the
+// frontline's movement axis) intact; after a reshape the trail is re-seeded
+// from the current cursors so the effect reappears at once.
 listen('mirror:image', (event) => {
+    const reshaped = gridChanged(gridW, gridH, event.payload.gridW, event.payload.gridH);
     gridW = event.payload.gridW;
     gridH = event.payload.gridH;
-    clearTrails(); // the recorded cells belong to the previous grid
+    if (reshaped) {
+        clearTrails();
+        if (cursorData) updateTrail(cursorData);
+    }
     setSurface('processed', event.payload);
-    drawZonesOverlay();
-    drawCursorsOverlay(); // the grid dims may have changed
+    if (reshaped) {
+        // The overlays live in grid space: only a dimension change moves
+        // them — a plain repaint leaves the zone and cursor layers alone
+        // instead of repainting them ~30 times a second.
+        drawZonesOverlay();
+        drawCursorsOverlay();
+    }
 });
 
 listen('mirror:layers', (event) => {
@@ -323,10 +385,7 @@ listen('mirror:zones', (event) => {
 });
 
 listen('mirror:cursors', (event) => {
-    cursorData = event.payload.cursors;
-    updateTrail(cursorData);
-    drawCursorsOverlay();
-    stateChanged(); // the cursor ticks feed every effect, animated or not
+    applyCursors(event.payload.cursors);
 });
 
 // Viewer zoom/pan mirrored from the main window: every layout consumer

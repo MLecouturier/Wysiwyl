@@ -98,6 +98,12 @@ pub struct AdjustmentParams {
     pub dither_levels: u8,
     #[serde(default = "default_dither_strength")]
     pub dither_strength: f32,
+    /// Longest side of the projection snapshot the mirror window needs, in
+    /// pixels. The backend downscales and PNG-encodes it with the same
+    /// render (see `rgba_ipc_response`), so the frontend never encodes an
+    /// image on its UI thread. `None` (projection closed) skips it entirely.
+    #[serde(default)]
+    pub mirror_snapshot_max_w: Option<u32>,
 }
 
 pub(crate) fn default_dither_levels() -> u8 {
@@ -116,17 +122,43 @@ pub(crate) fn encode_to_base64_png(img: &DynamicImage) -> Result<String, AppErro
 }
 
 /// Packs an image into the raw IPC format consumed by the frontend:
-/// an 8-byte header (width and height as little-endian u32) followed by
-/// the flat RGBA bytes. Transferred as binary (no PNG encoding, no
-/// base64, no JSON), then painted directly on a canvas.
-fn rgba_ipc_response(img: &DynamicImage) -> tauri::ipc::Response {
+/// a 12-byte header (width, height and snapshot length as little-endian
+/// u32) followed by the flat RGBA bytes, then — when present — the ASCII
+/// data URL of the projection snapshot (see `mirror_snapshot_data_url`).
+/// Transferred as binary (no JSON), then painted directly on a canvas.
+fn rgba_ipc_response(img: &DynamicImage, snapshot: Option<&str>) -> tauri::ipc::Response {
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
-    let mut bytes = Vec::with_capacity(8 + rgba.as_raw().len());
+    let snapshot = snapshot.unwrap_or("");
+    let mut bytes = Vec::with_capacity(12 + rgba.as_raw().len() + snapshot.len());
     bytes.extend_from_slice(&width.to_le_bytes());
     bytes.extend_from_slice(&height.to_le_bytes());
+    bytes.extend_from_slice(&(snapshot.len() as u32).to_le_bytes());
     bytes.extend_from_slice(rgba.as_raw());
+    bytes.extend_from_slice(snapshot.as_bytes());
     tauri::ipc::Response::new(bytes)
+}
+
+/// Ready-to-project snapshot of a rendered grid: downscaled to at most
+/// `max_w` columns with nearest-neighbour sampling (the projector shows
+/// crisp cells, matching the mirror's `imageSmoothingEnabled = false`) and
+/// PNG-encoded as a `data:` URL. Encoded on the blocking pool with the
+/// render itself, so the frontend's UI thread never encodes an image — the
+/// mirror window's snapshots were the hot path of the LFO-modulated
+/// repaints (see mirror/window.js).
+fn mirror_snapshot_data_url(img: &DynamicImage, max_w: u32) -> Result<String, AppError> {
+    let max_w = max_w.clamp(64, 8192);
+    let (w, h) = img.dimensions();
+    let scale = (max_w as f64 / w.max(1) as f64).min(1.0);
+    let tw = ((w as f64) * scale).round().max(1.0) as u32;
+    let th = ((h as f64) * scale).round().max(1.0) as u32;
+
+    let base64 = if tw != w || th != h {
+        encode_to_base64_png(&img.resize_exact(tw, th, image::imageops::FilterType::Nearest))?
+    } else {
+        encode_to_base64_png(img)?
+    };
+    Ok(format!("data:image/png;base64,{base64}"))
 }
 
 /// Replaces the backend's original image with `path` and returns the
@@ -451,7 +483,7 @@ pub async fn preview_image_transform(
         let original = original_copy(&app.state::<ImageState>())?;
         let source = fit_image_size(original, PREVIEW_MAX_SIDE);
         let img = apply_transform(&source, &params);
-        Ok(rgba_ipc_response(&img))
+        Ok(rgba_ipc_response(&img, None))
     })
     .await
 }
@@ -579,7 +611,15 @@ pub async fn apply_image_adjustments(
         };
         let img = render_processed(&original, &params);
         drop(original);
-        let response = rgba_ipc_response(&img);
+        // The projection snapshot rides along with the render, on this
+        // blocking thread: encoding it here keeps the frontend's UI thread
+        // free (the mirror re-encodes nothing during LFO modulation). A
+        // failure must not fail the render — the mirror then falls back to
+        // its own encoder.
+        let snapshot = params
+            .mirror_snapshot_max_w
+            .and_then(|max_w| mirror_snapshot_data_url(&img, max_w).ok());
+        let response = rgba_ipc_response(&img, snapshot.as_deref());
         // Install the grid only if the original did not change meanwhile
         // (a reshape or a new image racing this render): checked under the
         // original lock, so no reshape can slip in between
@@ -1222,5 +1262,47 @@ mod tests {
             out.pixels().all(|p| p[3] == 90),
             "alpha must be copied through"
         );
+    }
+
+    #[test]
+    fn mirror_snapshot_downsamples_to_the_projection_cap() {
+        let img = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            400,
+            200,
+            image::Rgba([10, 20, 30, 255]),
+        ));
+        let url = mirror_snapshot_data_url(&img, 100).expect("snapshot");
+
+        // A data URL the mirror's <img> can decode directly
+        let b64 = url
+            .strip_prefix("data:image/png;base64,")
+            .expect("data URL prefix");
+        let bytes = general_purpose::STANDARD.decode(b64).expect("base64");
+        let decoded = image::load_from_memory(&bytes).expect("png");
+        // Capped to 100 columns, ratio kept
+        assert_eq!(decoded.dimensions(), (100, 50));
+        assert_eq!(
+            decoded.to_rgba8().get_pixel(50, 25),
+            &image::Rgba([10, 20, 30, 255])
+        );
+    }
+
+    #[test]
+    fn mirror_snapshot_keeps_small_grids_at_native_size() {
+        // A grid narrower than the cap is encoded as is (the projector shows
+        // one PNG pixel per grid cell)
+        let img = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            40,
+            20,
+            image::Rgba([1, 2, 3, 255]),
+        ));
+        let url = mirror_snapshot_data_url(&img, 1600).expect("snapshot");
+        let b64 = url
+            .strip_prefix("data:image/png;base64,")
+            .expect("data URL prefix");
+        let decoded =
+            image::load_from_memory(&general_purpose::STANDARD.decode(b64).expect("base64"))
+                .expect("png");
+        assert_eq!(decoded.dimensions(), (40, 20));
     }
 }

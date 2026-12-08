@@ -28,11 +28,13 @@ body {
     background-color: $mirror-bg;
 }
 
-// Top layer of the projection stack: a canvas carrying the top surface,
-// composited with the active effect's alpha mask (see mirror/view.js).
-// Sits exactly on the image like the overlay canvases; the bottom
-// surface is the <img> below it (object-fit: contain from the shared
-// .image-viewer img rule — both layers share the same aspect ratio).
+// Bottom and top layers of the projection stack: two canvases carrying the
+// two surfaces (which one is on top follows the layer order). The top one is
+// composited with the active effect's alpha mask (see mirror/view.js). Both
+// sit exactly on the viewer like the overlay canvases — the shared
+// .image-viewer img rule no longer applies to the bottom surface, which used
+// to be an <img>.
+.mirror-bottom,
 .mirror-top {
     position: absolute;
     inset: 0;

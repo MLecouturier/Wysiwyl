@@ -14,10 +14,12 @@
             <div class="content-area image-viewer-container" id="image-viewer-container">
                 <div id="image-viewer" class="image-viewer">
                     <!-- Bottom layer of the projection stack: the surface
-                         not on top (object-fit: contain, like the main
-                         viewer). The top layer is the #mirror-top canvas,
-                         composited with the active effect's mask. -->
-                    <img id="mirror-bottom" class="hidden" alt="" />
+                         not on top, drawn on a canvas from the snapshot the
+                         top layer already decoded (nearest-neighbour for the
+                         grid, smooth for the original). The top layer is the
+                         #mirror-top canvas, composited with the active
+                         effect's mask. -->
+                    <canvas id="mirror-bottom" class="mirror-bottom"></canvas>
                     <canvas id="mirror-top" class="mirror-top"></canvas>
                     <canvas id="trail-overlay" class="trail-overlay"></canvas>
                     <canvas id="pixel-overlay" class="pixel-overlay"></canvas>

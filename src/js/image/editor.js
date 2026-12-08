@@ -31,7 +31,7 @@ import { getLfoOffset, configureLfo, resetLfos } from './lfo.js';
 const invoke = (...args) => window.__TAURI__.core.invoke(...args);
 
 // Cross-domain hooks injected by main.js at startup.
-let hooks = { isMirrorOpen: () => false };
+let hooks = { isMirrorOpen: () => false, mirrorSnapshotMaxW: 1600 };
 export function configureImageEditor(injected) {
     hooks = { ...hooks, ...injected };
 }
@@ -123,6 +123,11 @@ export function buildParams() {
     dither,
     dither_levels:     sliderToDitherLevels(posterizeSlider),
     dither_strength:   simplifySlider,
+    // Projection snapshot: the backend encodes the mirror-ready image with
+    // the render itself, keeping the UI thread clear of PNG encoding during
+    // LFO modulation (see mirror/window.js). Null while the projection is
+    // closed, so nothing is encoded for nothing.
+    mirror_snapshot_max_w: hooks.isMirrorOpen() ? hooks.mirrorSnapshotMaxW : null,
   };
 }
 
@@ -268,11 +273,18 @@ export async function refresh(light = false) {
     const decoded = decodePixelResponse(buf);
 
     viewer.processedPixels = decoded;
-    updatePreviewSrc();
-
+    // The backend shipped the mirror-ready data URL with this very render
+    // (null while the projection is closed): the mirror reuses it as is.
+    viewer.processedSnapshot = decoded.snapshot;
+    // Adopt the new grid before repainting: the repaint emits
+    // viewer-image-changed, whose mirror push reads gridW/gridH from this
+    // state to detect a reshape — reading them afterwards would pair the new
+    // pixels with the previous dimensions.
     viewer.totalPixels = decoded.width * decoded.height;
     viewer.gridW = decoded.width;
     viewer.gridH = decoded.height;
+
+    updatePreviewSrc();
 
     if (!light) {
       clearOverlay();
