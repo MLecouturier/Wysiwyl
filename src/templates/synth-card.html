@@ -132,15 +132,13 @@
                 <button class="synth-sort-btn icon-btn" data-i18n-title="synth.toggleSort" data-i18n-aria-label="synth.toggleSort">
                     <span class="material-symbols-outlined" aria-hidden="true">sort</span>
                 </button>
-                <select class="synth-tempo" data-i18n-title="synth.tempoRatio" data-i18n-aria-label="synth.tempoRatio">
-                    <option value="3/2">3/2</option>
-                    <option value="4/3">4/3</option>
-                    <option value="5/4">5/4</option>
-                    <option value="1">1/1</option>
-                    <option value="3/4">3/4</option>
-                    <option value="2/3">2/3</option>
-                    <option value="1/2">1/2</option>
-                </select>                
+                <div class="flex-fill"></div>
+                <button class="synth-loop-btn icon-btn active" data-i18n-title="synth.toggleLoop" data-i18n-aria-label="synth.toggleLoop">
+                    <span class="material-symbols-outlined" aria-hidden="true">laps</span>
+                </button>
+                <button class="synth-back-n-forth-btn icon-btn" data-i18n-title="synth.toggleBackAndForth" data-i18n-aria-label="synth.toggleBackAndForth">
+                    <span class="material-symbols-outlined" aria-hidden="true">sync_alt</span>
+                </button>             
             </div>
 
             <div class="synth-section-body">
@@ -151,12 +149,18 @@
                 <input type="number" class="synth-volume" min="0" max="127" step="1" value="127" data-i18n-title="synth.volume" data-i18n-aria-label="synth.volume" />
                 <button type="button" class="lfo-assign-btn"></button>
                 <div class="flex-fill"></div>
-                <button class="synth-loop-btn icon-btn active" data-i18n-title="synth.toggleLoop" data-i18n-aria-label="synth.toggleLoop">
-                    <span class="material-symbols-outlined" aria-hidden="true">laps</span>
+                <button class="synth-play-pattern icon-btn" type="button" data-i18n-title="synth.playPattern" aria-pressed="false">
+                    <span class="material-symbols-outlined" aria-hidden="true">flex_no_wrap</span>
                 </button>
-                <button class="synth-back-n-forth-btn icon-btn" data-i18n-title="synth.toggleBackAndForth" data-i18n-aria-label="synth.toggleBackAndForth">
-                    <span class="material-symbols-outlined" aria-hidden="true">sync_alt</span>
-                </button>
+                <select class="synth-tempo" data-i18n-title="synth.tempoRatio" data-i18n-aria-label="synth.tempoRatio">
+                    <option value="3/2">3/2</option>
+                    <option value="4/3">4/3</option>
+                    <option value="5/4">5/4</option>
+                    <option value="1">1/1</option>
+                    <option value="3/4">3/4</option>
+                    <option value="2/3">2/3</option>
+                    <option value="1/2">1/2</option>
+                </select>  
                 <div class="flex-fill"></div>
                 <button class="synth-chance icon-btn" type="button" data-i18n-title="synth.chance" aria-pressed="false">
                     <span class="material-symbols-outlined" aria-hidden="true">casino</span>
@@ -167,6 +171,40 @@
                 </button>
             </div>
         </div>
+        <!-- 3a. Synth play pattern : les pas du synthé sur lesquels un pixel
+             est réellement joué. Une seule ligne : titre, pastilles (une par
+             pas, max. 16) puis les boutons − / +. Visible seulement quand
+             l'option est activée (voir .synth-block.play-pattern-on). -->
+        <div class="synth-section synth-play-pattern-section bg-dark">
+            <div class="synth-section-header">
+                <span class="synth-section-title" data-i18n="synth.playPatternTitle"></span>
+                <div class="play-pattern-steps" data-i18n-title="synth.playPatternHint" data-i18n-aria-label="synth.playPatternHint">
+                    <button class="play-pattern-step" type="button" data-step="0" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="1" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="2" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="3" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="4" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="5" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="6" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="7" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="8" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="9" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="10" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="11" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="12" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="13" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="14" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                    <button class="play-pattern-step" type="button" data-step="15" data-i18n-title="synth.playPatternStep" data-i18n-aria-label="synth.playPatternStep"></button>
+                </div>
+                <button class="synth-play-pattern-remove icon-btn" type="button" data-i18n-title="synth.playPatternSectionRemove" data-i18n-aria-label="synth.playPatternSectionRemove">
+                    <span class="material-symbols-outlined" aria-hidden="true">remove</span>
+                </button>
+                <button class="synth-play-pattern-add icon-btn" type="button" data-i18n-title="synth.playPatternSectionAdd" data-i18n-aria-label="synth.playPatternSectionAdd">
+                    <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                </button>
+            </div>
+        </div>
+
         <!-- 4. Synth Mode : Monophonic / Polyphonic -->
         <div class="synth-section synth-mode-section bg-dark">
             <div class="synth-section-header">

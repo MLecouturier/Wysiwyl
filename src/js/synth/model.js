@@ -614,6 +614,13 @@ export function setSynthState(id, state) {
         btn.classList.toggle('armed', armed);
         if (!armed) btn.classList.remove('pulse');
     }
+    // Any non-playing state drops the play-pattern current step (panic, stop
+    // all, remote stop…): the grid must not keep a stale playhead.
+    if (!playing) {
+        synthElementById(id)
+            ?.querySelectorAll('.play-pattern-step')
+            .forEach(btn => btn.classList.remove('current'));
+    }
 }
 
 // Updates BOTH play/pause buttons of a synth to the playing/stopped state.

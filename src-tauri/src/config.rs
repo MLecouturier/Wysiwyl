@@ -11,7 +11,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::error::{err, AppError};
 use crate::locks::MutexExt;
 use crate::metronome::{ClockMode, MetronomeState};
-use crate::state::{default_silence_pattern, AccentLevels, SynthConfig, TimeSignature};
+use crate::state::{
+    default_silence_pattern, AccentLevels, PlayPatternEvent, SynthConfig, SynthState, TimeSignature,
+};
 
 /// Hard cap on the longest side of any image held by the app (import,
 /// session load, transform results): beyond it the grid rendering and the
@@ -823,6 +825,7 @@ pub fn start_config_watcher(app: AppHandle) {
             let migrated = migrate_config(&mut config, from_version, &raw);
             // Replace the in-memory config (the metronome reads it live on
             // every wake), then re-apply only what is not read live.
+            let old_numerator = state.config.lock_safe().time_signature.numerator();
             {
                 let mut current = state.config.lock_safe();
                 *current = config.clone();
@@ -834,7 +837,22 @@ pub fn start_config_watcher(app: AppHandle) {
             }
             app.state::<MetronomeState>()
                 .apply_clock_mode(config.clock_mode, config.clock_source.clone());
-            let _ = app.emit("config-reloaded", config);
+            // The UI applies the new signature first (it normalizes the play
+            // patterns against it), then the remapped patterns arrive.
+            let _ = app.emit("config-reloaded", config.clone());
+            // A numerator change remaps the synths' play patterns on the
+            // backend side (the source of truth) and tells the UI.
+            let new_numerator = config.time_signature.numerator();
+            if old_numerator != new_numerator {
+                let synth_state = app.state::<SynthState>();
+                let changed = {
+                    let mut synths = synth_state.synths.lock_safe();
+                    crate::synth::remap_play_patterns(&mut synths, old_numerator, new_numerator)
+                };
+                for (id, pattern) in changed {
+                    let _ = app.emit("synth-play-pattern", PlayPatternEvent { id, pattern });
+                }
+            }
         });
     if let Err(e) = spawned {
         eprintln!("Failed to start the config watcher: {e}");
@@ -849,18 +867,34 @@ pub fn get_config(state: State<'_, ConfigState>) -> AppConfig {
 /// Sets the metronome's time signature (the accent grid's frame) and
 /// persists it in the config file so it is restored on the next launch.
 /// The metronome thread reads it live through its per-wake config snapshot.
+/// A numerator change also remaps every synth's play pattern (section by
+/// section, on the backend — the source of truth) and pushes the result to
+/// the UI through `synth-play-pattern`.
 #[tauri::command]
 pub fn set_time_signature(
     app: AppHandle,
     time_signature: TimeSignature,
     state: State<'_, ConfigState>,
+    synth_state: State<'_, SynthState>,
 ) {
-    let snapshot = {
+    let (snapshot, old_numerator, new_numerator) = {
         let mut config = state.config.lock_safe();
+        let old_numerator = config.time_signature.numerator();
         config.time_signature = time_signature;
-        config.clone()
+        let new_numerator = config.time_signature.numerator();
+        (config.clone(), old_numerator, new_numerator)
     };
     save_config(&app, &snapshot);
+
+    if old_numerator != new_numerator {
+        let changed = {
+            let mut synths = synth_state.synths.lock_safe();
+            crate::synth::remap_play_patterns(&mut synths, old_numerator, new_numerator)
+        };
+        for (id, pattern) in changed {
+            let _ = app.emit("synth-play-pattern", PlayPatternEvent { id, pattern });
+        }
+    }
 }
 
 /// Saves the current settings of an existing synthesizer as the default

@@ -15,7 +15,7 @@ use crate::locks::MutexExt;
 use crate::midi;
 use crate::state::{
     AccentLevel, AccentLevels, CachedSequence, ImageState, LaunchQuantize, MidiState, NoteLength,
-    NoteMapping, ReadingDirection, RowRun, Scale, Synth, SynthConfig, SynthMode,
+    NoteMapping, Playback, ReadingDirection, RowRun, Scale, Synth, SynthConfig, SynthMode,
     SynthPlaybackState, SynthState, SynthStateEvent, TimeSignature, Zone,
 };
 
@@ -51,6 +51,10 @@ pub struct PixelTick {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voices: Option<Vec<VoiceTick>>,
     pub muted: bool,
+    /// Step of the play pattern that was just played, when the pattern is
+    /// enabled (the UI highlights it). Absent when the pattern is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_step: Option<usize>,
 }
 
 /// One R/G/B voice of a polyphonic `PixelTick`.
@@ -82,6 +86,16 @@ pub struct PixelUpcoming {
     pub step_ms: f64,
     /// Monotonic per-synth counter (loss / reordering detection).
     pub seq: u64,
+}
+
+/// Payload of `synth-play-pattern-step`: the pattern step reached on a rest
+/// (a played step carries the same index in `synth-pixel-tick`). It lets the
+/// UI move the pattern halo on every step, including the ones that play
+/// nothing.
+#[derive(Serialize, Clone)]
+pub struct PlayPatternStep {
+    pub id: u32,
+    pub step: usize,
 }
 
 /// Payload of `synth-stopped`.
@@ -867,6 +881,148 @@ fn cursor_after_resize(old: &CachedSequence, cursor: usize, new: &CachedSequence
     new.sequence.iter().position(|&p| p == target).unwrap_or(0)
 }
 
+/// Outcome of one synth step (see `step_synth_once`).
+#[derive(Debug, Default, PartialEq)]
+struct StepOutcome {
+    /// False when the play pattern skipped this step: no pixel was read and
+    /// the pixel playhead did not move.
+    played: bool,
+    /// Duration of the played pixel, in the synth's own beats, when the
+    /// note-lengths feature is enabled. `None` otherwise.
+    length: Option<f64>,
+}
+
+/// Result of the play-pattern gate for one step.
+#[derive(Debug, PartialEq, Eq)]
+struct PatternGate {
+    /// Pattern index consumed by this step (for the UI's halo).
+    step: usize,
+    /// Whether the step plays a pixel.
+    plays: bool,
+    /// Whether the pattern option is enabled (a disabled pattern always
+    /// plays and has no halo).
+    enabled: bool,
+}
+
+/// Consumes one step of the synth's play pattern.
+///
+/// The pattern index advances on every step, checked or not; the pixel
+/// cursor does not move here (only a played step advances it). The gate
+/// deliberately leaves the sounding notes alone: a held note (a whole note,
+/// for instance) keeps ringing across the rest, as its length requires, and
+/// the next played pattern step re-articulates or releases it through the
+/// normal articulation path.
+fn play_pattern_gate(synth: &mut Synth) -> PatternGate {
+    let pattern = &synth.config.play_pattern;
+    if !pattern.enabled {
+        synth.playback.pattern_step = 0;
+        return PatternGate {
+            step: 0,
+            plays: true,
+            enabled: false,
+        };
+    }
+    let count = pattern.step_count();
+    let index = synth.playback.pattern_step % count;
+    let plays = pattern.plays(index);
+    synth.playback.pattern_step = (index + 1) % count;
+    PatternGate {
+        step: index,
+        plays,
+        enabled: true,
+    }
+}
+
+/// Whether the next step of the synth's play pattern plays a pixel (true
+/// when the pattern is disabled). A rest must not pull the visual cursor to
+/// the next pixel before that pixel actually plays: the cursor is only
+/// announced ahead when the next step will play it.
+fn next_pattern_step_plays(synth: &Synth) -> bool {
+    let pattern = &synth.config.play_pattern;
+    if !pattern.enabled {
+        return true;
+    }
+    pattern.plays(synth.playback.pattern_step % pattern.step_count())
+}
+
+/// The playhead after a played step, following the current travel direction:
+/// back-and-forth reverses it at the sequence bounds, loop wraps around (in
+/// the travel direction), and a one-shot sequence raises `end_pending` so
+/// the next tick stops the synth after the final note has rung for a full
+/// step. Pure and shared with the tests, so the stepping policy is verified
+/// without the metronome thread.
+#[derive(Debug, PartialEq, Eq)]
+struct PlayheadAdvance {
+    next: usize,
+    forward: bool,
+    end_pending: bool,
+}
+
+fn advance_playhead(
+    config: &SynthConfig,
+    playback: &Playback,
+    pos: usize,
+    seq_len: usize,
+) -> PlayheadAdvance {
+    let mut forward = playback.play_forward;
+    let at_end = forward && pos + 1 >= seq_len;
+    let at_start = !forward && pos == 0;
+
+    let next = if at_end || at_start {
+        if config.loop_enabled {
+            if at_end {
+                0
+            } else {
+                seq_len - 1
+            }
+        } else if config.back_and_forth {
+            forward = !forward;
+            if at_end {
+                if seq_len > 1 {
+                    pos - 1
+                } else {
+                    pos
+                }
+            } else if seq_len > 1 {
+                pos + 1
+            } else {
+                pos
+            }
+        } else {
+            pos // end of a one-shot sequence: end_pending stops on the next tick
+        }
+    } else if forward {
+        pos + 1
+    } else {
+        pos - 1
+    };
+
+    PlayheadAdvance {
+        next,
+        forward,
+        end_pending: (at_end || at_start) && !config.loop_enabled && !config.back_and_forth,
+    }
+}
+
+/// Advances the per-synth tempo accumulator by one wake, returning the
+/// post-step carry when a step fires at this wake (`None` otherwise). On a
+/// quantize boundary the slot is forced and the phase restarts cleanly, so
+/// the carry is 0. Pure, so the step pacing and the play pattern's tempo
+/// relationship are unit-tested without the metronome thread.
+fn wake_fires(accumulator: &mut f64, step_ratio: f64, on_boundary: bool) -> Option<f64> {
+    if on_boundary {
+        *accumulator = 1.0;
+    } else {
+        *accumulator += step_ratio / WAKES_PER_BEAT as f64;
+    }
+    if *accumulator < 1.0 - ACC_EPSILON {
+        return None;
+    }
+    let carry = if on_boundary { 0.0 } else { *accumulator - 1.0 };
+    *accumulator = carry;
+    Some(carry)
+}
+
 /// Plays the pixel at the synth's current playhead position, then advances
 /// the playhead by one pixel in its zone sequence (MIDI notes + UI payload),
 /// exactly like a metronome tick would. Used both by the metronome thread
@@ -888,7 +1044,7 @@ fn step_synth_once(
     tick: TickConfig,
     wake: Option<u64>,
     timing: Option<WakeTiming>,
-) -> Option<f64> {
+) -> StepOutcome {
     let width = image.width() as usize;
     let height = image.height() as usize;
 
@@ -927,13 +1083,11 @@ fn step_synth_once(
         }
         synth.playback.cached_sequence = Some(rebuilt);
     }
-    let sequence = &synth
+    let seq_len = synth
         .playback
         .cached_sequence
         .as_ref()
-        .expect("just built")
-        .sequence;
-    let seq_len = sequence.len();
+        .map_or(0, |cached| cached.sequence.len());
 
     // Deferred end of a non-looping sequence: end_pending means the last
     // pixel was played on the previous tick and its note has now rung for
@@ -950,9 +1104,37 @@ fn step_synth_once(
             synth.playback.play_forward = true;
             let _ = app.emit("synth-stopped", SynthStopped { id: synth.id });
         }
-        return None;
+        return StepOutcome::default();
     }
 
+    // Play pattern: a step may be a rest (unchecked). The pattern index
+    // advances on every step, but the pixel playhead only moves when a
+    // pixel is actually played. No MIDI message, no tick and no note
+    // release: a held note keeps ringing across the rest.
+    let gate = play_pattern_gate(synth);
+    if !gate.plays {
+        // The halo follows every step, rests included.
+        if gate.enabled {
+            let _ = app.emit(
+                "synth-play-pattern-step",
+                PlayPatternStep {
+                    id: synth.id,
+                    step: gate.step,
+                },
+            );
+        }
+        // Keep the visual cursor lead alive across rests: at the last rest
+        // before a played step, announce the pixel that step will play.
+        announce_next_pixel(app, synth, None, timing, width, height);
+        return StepOutcome::default();
+    }
+
+    let sequence = &synth
+        .playback
+        .cached_sequence
+        .as_ref()
+        .expect("just built")
+        .sequence;
     let pos = synth.playback.cursor % seq_len;
 
     // Read the pixel at the current playhead position (the payload reports
@@ -1047,6 +1229,7 @@ fn step_synth_once(
         hue: None,
         voices: None,
         muted: false,
+        pattern_step: gate.enabled.then_some(gate.step),
     };
 
     match synth.config.mode {
@@ -1101,99 +1284,25 @@ fn step_synth_once(
     let _ = app.emit("synth-pixel-tick", payload);
 
     // Then advance the playhead for the next step, following the current
-    // travel direction: back-and-forth reverses it at the sequence bounds,
-    // loop wraps around (in the travel direction), and a one-shot sequence
-    // raises end_pending so the next tick stops the synth after the final
-    // note has rung for a full step.
-    let mut forward = synth.playback.play_forward;
-    let at_end = forward && pos + 1 >= seq_len;
-    let at_start = !forward && pos == 0;
+    // travel direction (see `advance_playhead`).
+    let advance = advance_playhead(&synth.config, &synth.playback, pos, seq_len);
+    synth.playback.play_forward = advance.forward;
+    synth.playback.cursor = advance.next;
+    synth.playback.end_pending = advance.end_pending;
 
-    let next = if at_end || at_start {
-        if synth.config.loop_enabled {
-            if at_end {
-                0
-            } else {
-                seq_len - 1
-            }
-        } else if synth.config.back_and_forth {
-            forward = !forward;
-            if at_end {
-                if seq_len > 1 {
-                    pos - 1
-                } else {
-                    pos
-                }
-            } else {
-                if seq_len > 1 {
-                    pos + 1
-                } else {
-                    pos
-                }
-            }
-        } else {
-            pos // end of a one-shot sequence: end_pending stops on the next tick
-        }
-    } else if forward {
-        pos + 1
-    } else {
-        pos - 1
-    };
+    // Announce the next played pixel (a prediction) so the frontend can draw
+    // its cursor slightly ahead of the sound. Purely additive: the MIDI path
+    // and the `synth-pixel-tick` above are untouched, and the authoritative
+    // tick still corrects the display if the sequence changed in the
+    // meantime. Nothing is announced when the next step is a rest (see
+    // `announce_next_pixel`), at the end of a one-shot sequence, or when
+    // there is no planned instant (manual step).
+    announce_next_pixel(app, synth, note_length, timing, width, height);
 
-    synth.playback.play_forward = forward;
-    synth.playback.cursor = next;
-    synth.playback.end_pending =
-        (at_end || at_start) && !synth.config.loop_enabled && !synth.config.back_and_forth;
-
-    // Announce the next pixel (a prediction) so the frontend can draw its
-    // cursor slightly ahead of the sound. Purely additive: the MIDI path and
-    // the `synth-pixel-tick` above are untouched, and the authoritative tick
-    // still corrects the display if the sequence changed in the meantime.
-    // Nothing is announced when the next step will not play a pixel (end of
-    // a one-shot sequence) or when there is no planned instant (manual step).
-    if let Some(timing) = timing {
-        // The caller adjusts the accumulator right after this call (note
-        // lengths rewind it): predict from the effective post-step value.
-        let next_accumulator =
-            next_accumulator_after_step(synth.playback.tempo_accumulator, note_length);
-        if let Some((due_at_ms, step_ms)) = next_step_announcement(
-            synth.playback.end_pending,
-            next_accumulator,
-            timing.step_ratio,
-            timing.quantize_period,
-            timing.wake,
-            timing.base,
-            timing.period,
-            epoch_ms(),
-            Instant::now(),
-        ) {
-            let sequence = &synth
-                .playback
-                .cached_sequence
-                .as_ref()
-                .expect("just built")
-                .sequence;
-            let seq_len = sequence.len();
-            if seq_len > 0 {
-                let cursor = sequence[synth.playback.cursor % seq_len];
-                synth.playback.upcoming_seq = synth.playback.upcoming_seq.wrapping_add(1);
-                let _ = app.emit(
-                    "synth-pixel-upcoming",
-                    PixelUpcoming {
-                        id: synth.id,
-                        cursor,
-                        w: width,
-                        h: height,
-                        due_at_ms,
-                        step_ms,
-                        seq: synth.playback.upcoming_seq,
-                    },
-                );
-            }
-        }
+    StepOutcome {
+        played: true,
+        length: note_length,
     }
-
-    note_length
 }
 
 /// Musical cycle of a per-synth tempo ratio, in master beats: the smallest
@@ -2194,6 +2303,70 @@ fn next_step_announcement(
     Some((due_at_ms, step.as_secs_f64() * 1000.0))
 }
 
+/// Announces the next played pixel through `synth-pixel-upcoming`, a little
+/// before its due instant, so the frontend can lead its cursor by the
+/// configured visual offset — the same lead as a synth without a play
+/// pattern. Skipped when the next pattern step is a rest: the cursor then
+/// stays on the last played pixel instead of jumping ahead during the rest.
+fn announce_next_pixel(
+    app: &AppHandle,
+    synth: &mut Synth,
+    note_length: Option<f64>,
+    timing: Option<WakeTiming>,
+    width: usize,
+    height: usize,
+) {
+    let Some(timing) = timing else {
+        return;
+    };
+    if !next_pattern_step_plays(synth) {
+        return;
+    }
+    // The caller adjusts the accumulator right after a played step (note
+    // lengths rewind it): predict from the effective post-step value. On a
+    // rest nothing changes it.
+    let next_accumulator =
+        next_accumulator_after_step(synth.playback.tempo_accumulator, note_length);
+    let Some((due_at_ms, step_ms)) = next_step_announcement(
+        synth.playback.end_pending,
+        next_accumulator,
+        timing.step_ratio,
+        timing.quantize_period,
+        timing.wake,
+        timing.base,
+        timing.period,
+        epoch_ms(),
+        Instant::now(),
+    ) else {
+        return;
+    };
+
+    let sequence = &synth
+        .playback
+        .cached_sequence
+        .as_ref()
+        .expect("just built")
+        .sequence;
+    let seq_len = sequence.len();
+    if seq_len == 0 {
+        return;
+    }
+    let cursor = sequence[synth.playback.cursor % seq_len];
+    synth.playback.upcoming_seq = synth.playback.upcoming_seq.wrapping_add(1);
+    let _ = app.emit(
+        "synth-pixel-upcoming",
+        PixelUpcoming {
+            id: synth.id,
+            cursor,
+            w: width,
+            h: height,
+            due_at_ms,
+            step_ms,
+            seq: synth.playback.upcoming_seq,
+        },
+    );
+}
+
 /// Absolute due instant (epoch ms) of the next beat boundary, derived from the
 /// planned wake timeline: `unit` wakes per beat unit, `wake` the current wake.
 /// Right on a beat boundary (`wake % unit == 0`) the next one is `unit` wakes
@@ -2276,9 +2449,8 @@ fn tick_synth(
         synth.playback.armed = false;
         synth.playback.playing = true;
         synth.playback.tempo_accumulator = 0.0;
-        if let Some(length_beats) =
-            step_synth_once(app, synth, image, midi, tick, Some(wake), timing)
-        {
+        let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing);
+        if let Some(length_beats) = outcome.length {
             synth.playback.tempo_accumulator = 1.0 - length_beats;
         }
         // Playback transition: tell the UI so the blinking play button turns
@@ -2311,25 +2483,16 @@ fn tick_synth(
     // advances when at least one full step has accumulated (e.g. ratio
     // 0.5 = one pixel every two beats). On a boundary the step is forced
     // instead of accumulated.
-    if on_boundary {
-        synth.playback.tempo_accumulator = 1.0;
-    } else {
-        synth.playback.tempo_accumulator += step_ratio / WAKES_PER_BEAT as f64;
-    }
-    if synth.playback.tempo_accumulator < 1.0 - ACC_EPSILON {
+    let Some(carry) = wake_fires(
+        &mut synth.playback.tempo_accumulator,
+        step_ratio,
+        on_boundary,
+    ) else {
         return;
-    }
-
-    // The fractional overshoot carries over to the next step, except on a
-    // boundary where the phase is reset cleanly (a fresh anchor).
-    let carry = if on_boundary {
-        0.0
-    } else {
-        synth.playback.tempo_accumulator - 1.0
     };
-    synth.playback.tempo_accumulator = carry;
 
-    if let Some(length_beats) = step_synth_once(app, synth, image, midi, tick, Some(wake), timing) {
+    let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing);
+    if let Some(length_beats) = outcome.length {
         // Note lengths enabled: the played pixel occupies exactly its
         // note's duration. Rewind the accumulator so the next pixel is due
         // after `length_beats` beats of the synth's own tempo — keeping
@@ -2787,21 +2950,22 @@ pub fn step_synth(
         return Err(err("synth_is_playing").with_param("id", id));
     }
 
-    let played_length = step_synth_once(&app, synth, image, &midi_state, tick, None, None);
+    let outcome = step_synth_once(&app, synth, image, &midi_state, tick, None, None);
 
     // In the sustained articulation the notes are held for their full
     // duration, so schedule their Note Off: the pixel's note length when
     // note lengths are enabled, otherwise the synth's regular step period,
     // both scaled by the tempo ratio (e.g. ratio 0.5 = twice the metronome
     // period). In pizzicato the gate scheduler (or the immediate Note Off
-    // when the gate is 0) already released them.
-    if synth.config.note_sustain {
+    // when the gate is 0) already released them. A step skipped by the play
+    // pattern (a rest) leaves the sounding notes untouched.
+    if outcome.played && synth.config.note_sustain {
         let ratio = if synth.config.tempo_ratio > 0.0 {
             synth.config.tempo_ratio
         } else {
             1.0
         };
-        let beats = played_length.unwrap_or(1.0);
+        let beats = outcome.length.unwrap_or(1.0);
         let step_ns = ((beat_ns as f64) * beats / ratio).round().max(1.0) as u64;
         schedule_note_offs(&app, synth, Duration::from_nanos(step_ns), true);
     }
@@ -4486,5 +4650,209 @@ mod timing_tests {
             "expected {expected:?}, took {elapsed:?} (drift {:.1} ms)",
             drift * 1000.0
         );
+    }
+
+    fn play_pattern(steps: &[bool]) -> crate::state::PlayPattern {
+        crate::state::PlayPattern {
+            enabled: true,
+            steps: steps.to_vec(),
+            sections: 1,
+        }
+    }
+
+    #[test]
+    fn play_pattern_gate_advances_the_index_and_skips_rests() {
+        // Pattern play / rest: step 0 plays, step 1 is a rest, then loops
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = play_pattern(&[true, false]);
+
+        let gate = play_pattern_gate(&mut synth);
+        assert_eq!((gate.step, gate.plays, gate.enabled), (0, true, true));
+        assert_eq!(synth.playback.pattern_step, 1);
+
+        let gate = play_pattern_gate(&mut synth);
+        assert_eq!((gate.step, gate.plays, gate.enabled), (1, false, true));
+        assert_eq!(synth.playback.pattern_step, 0);
+
+        let gate = play_pattern_gate(&mut synth);
+        assert_eq!((gate.step, gate.plays), (0, true));
+    }
+
+    #[test]
+    fn play_pattern_gate_keeps_a_held_note_across_a_rest() {
+        // A held note (sustain) is not released by an unchecked step: its
+        // length is respected, the next played step re-articulates it.
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = play_pattern(&[true, false]);
+        synth.playback.note_is_on = true;
+        synth.playback.note = 60;
+        synth.playback.pattern_step = 1;
+
+        let gate = play_pattern_gate(&mut synth);
+        assert!(!gate.plays);
+        assert_eq!(gate.step, 1);
+        assert!(synth.playback.note_is_on);
+
+        // Not stuck forever: stopping releases it
+        synth.stop_playback(&MidiState::default());
+        assert!(!synth.playback.note_is_on);
+        assert_eq!(synth.playback.pattern_step, 0);
+    }
+
+    #[test]
+    fn play_pattern_gate_is_transparent_when_disabled() {
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = crate::state::PlayPattern {
+            enabled: false,
+            steps: vec![false, false],
+            sections: 1,
+        };
+        for _ in 0..4 {
+            let gate = play_pattern_gate(&mut synth);
+            assert_eq!((gate.step, gate.plays, gate.enabled), (0, true, false));
+            assert_eq!(synth.playback.pattern_step, 0);
+        }
+    }
+
+    #[test]
+    fn next_pattern_step_plays_peeks_at_the_next_index() {
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = play_pattern(&[true, false]);
+
+        // After a played step (index advanced to 1), the next step is a rest
+        synth.playback.pattern_step = 1;
+        assert!(!next_pattern_step_plays(&synth));
+
+        // After a rest (index back to 0), the next step plays
+        synth.playback.pattern_step = 0;
+        assert!(next_pattern_step_plays(&synth));
+
+        // A disabled pattern always plays
+        synth.config.play_pattern.enabled = false;
+        assert!(next_pattern_step_plays(&synth));
+    }
+
+    #[test]
+    fn playhead_holds_on_a_skipped_step_and_resumes_on_the_same_pixel() {
+        // Sequence of 4 pixels, starting on pixel 1. Pattern play / rest:
+        // the rest leaves the cursor on pixel 1, the next played step
+        // advances it to pixel 2 (never skipping a pixel).
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = play_pattern(&[true, false]);
+        synth.playback.cursor = 1;
+        let seq_len = 4;
+
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let pos = synth.playback.cursor % seq_len;
+            let played = play_pattern_gate(&mut synth).plays;
+            if played {
+                let advance = advance_playhead(&synth.config, &synth.playback, pos, seq_len);
+                synth.playback.cursor = advance.next;
+                synth.playback.play_forward = advance.forward;
+                synth.playback.end_pending = advance.end_pending;
+            }
+            seen.push((played, synth.playback.cursor));
+        }
+        assert_eq!(seen, vec![(true, 2), (false, 2), (true, 3), (false, 3)]);
+    }
+
+    #[test]
+    fn playhead_wraps_loops_flips_and_ends_as_before() {
+        let mut synth = Synth::new(1);
+        synth.config.loop_enabled = true;
+        let advance = advance_playhead(&synth.config, &synth.playback, 3, 4);
+        assert_eq!(
+            advance,
+            PlayheadAdvance {
+                next: 0,
+                forward: true,
+                end_pending: false
+            }
+        );
+
+        // Back-and-forth: at the end the direction flips and steps back
+        synth.config.loop_enabled = false;
+        synth.config.back_and_forth = true;
+        let advance = advance_playhead(&synth.config, &synth.playback, 3, 4);
+        assert_eq!(
+            advance,
+            PlayheadAdvance {
+                next: 2,
+                forward: false,
+                end_pending: false
+            }
+        );
+        let mut playback = synth.playback.clone();
+        playback.play_forward = false;
+        let advance = advance_playhead(&synth.config, &playback, 0, 4);
+        assert_eq!(
+            advance,
+            PlayheadAdvance {
+                next: 1,
+                forward: true,
+                end_pending: false
+            }
+        );
+
+        // One-shot: the end is pending, the synth stops on the next tick
+        synth.config.back_and_forth = false;
+        let advance = advance_playhead(&synth.config, &synth.playback, 3, 4);
+        assert_eq!(
+            advance,
+            PlayheadAdvance {
+                next: 3,
+                forward: true,
+                end_pending: true
+            }
+        );
+    }
+
+    #[test]
+    fn play_pattern_follows_the_synth_tempo_ratio() {
+        // 24 wakes = two metronome beats. A synth at 1/2 steps once, at 1
+        // twice, at 3/2 three times: the pattern is counted in the synth's
+        // own steps, never in raw metronome beats.
+        fn steps_over(ratio: f64) -> usize {
+            let mut accumulator = 0.0;
+            let mut steps = 0;
+            for _ in 0..24 {
+                if wake_fires(&mut accumulator, ratio, false).is_some() {
+                    steps += 1;
+                }
+            }
+            steps
+        }
+        assert_eq!(steps_over(0.5), 1);
+        assert_eq!(steps_over(1.0), 2);
+        assert_eq!(steps_over(1.5), 3);
+    }
+
+    #[test]
+    fn play_pattern_one_shot_reaches_its_end_despite_rests() {
+        // One-shot over two pixels, pattern play / rest: the rest holds the
+        // cursor, the next played step consumes the last pixel and raises
+        // end_pending (the next tick stops the synth).
+        let mut synth = Synth::new(1);
+        synth.config.loop_enabled = false;
+        synth.config.play_pattern = play_pattern(&[true, false]);
+        let seq_len = 2;
+        let mut ended = false;
+
+        for _ in 0..6 {
+            let pos = synth.playback.cursor % seq_len;
+            let played = play_pattern_gate(&mut synth).plays;
+            if played {
+                let advance = advance_playhead(&synth.config, &synth.playback, pos, seq_len);
+                synth.playback.cursor = advance.next;
+                synth.playback.play_forward = advance.forward;
+                synth.playback.end_pending = advance.end_pending;
+                ended |= advance.end_pending;
+            }
+        }
+
+        assert!(ended, "the one-shot sequence reached its end");
+        assert_eq!(synth.playback.cursor, 1);
+        assert!(synth.playback.end_pending);
     }
 }

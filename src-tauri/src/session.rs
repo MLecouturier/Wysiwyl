@@ -379,6 +379,19 @@ const MAX_NAME_CHARS: usize = 200;
 /// image of a session is capped to `MAX_IMAGE_SIDE` anyway).
 const MAX_SESSION_BYTES: u64 = 512 * 1024 * 1024;
 
+/// Normalizes the play pattern of every session synth against the current
+/// time signature numerator, before validation: a pattern longer than 16
+/// steps, not a whole number of sections or with no checked step is brought
+/// back into shape instead of rejecting the file (see
+/// [`crate::state::PlayPattern::normalized_for`]). The pattern is normalized,
+/// never dropped: an older file still restores unchanged when it carries no
+/// pattern at all.
+fn normalize_play_patterns(file: &mut SessionFile, numerator: usize) {
+    for entry in &mut file.synths {
+        entry.settings.play_pattern = entry.settings.play_pattern.normalized_for(numerator);
+    }
+}
+
 /// Checks a parsed session file and builds its synths, rejecting what the
 /// app could never have produced (`session_invalid`): duplicate synth
 /// ids, ids or display numbers at the edge of the counters, malformed
@@ -597,6 +610,16 @@ pub(crate) fn load_session_from_path(
 
     let mut file: SessionFile = serde_json::from_value(raw)
         .map_err(|e| err("session_parse_error").with_param("details", e))?;
+    // The play patterns are counted in N-step sections: normalize them
+    // against the current numerator before validation, so a file saved
+    // under another signature (or hand-edited) loads instead of failing.
+    let numerator = app
+        .state::<ConfigState>()
+        .config
+        .lock_safe()
+        .time_signature
+        .numerator();
+    normalize_play_patterns(&mut file, numerator);
     let restored = validate_session(&file)?;
     // Scenes may only reference synths restored by this session. Sanitize
     // before the frontend rebuilds its ids (legacy gaps are renumbered
@@ -1163,6 +1186,11 @@ mod tests {
         synth.config.scale_root = 9;
         synth.config.chance = true;
         synth.config.chance_probability = 30;
+        synth.config.play_pattern = crate::state::PlayPattern {
+            enabled: true,
+            steps: vec![true, false, true, false, false, true, false, false],
+            sections: 2,
+        };
 
         let original = SessionSynth {
             id: 7,
@@ -1224,5 +1252,47 @@ mod tests {
         assert_eq!(s.config.scale_root, synth.config.scale_root);
         assert_eq!(s.config.chance, synth.config.chance);
         assert_eq!(s.config.chance_probability, synth.config.chance_probability);
+        assert_eq!(s.config.play_pattern, synth.config.play_pattern);
+    }
+
+    /// A session saved before the play pattern existed loads with the
+    /// disabled default (every step plays), without a format version bump.
+    #[test]
+    fn session_without_play_pattern_loads_disabled() {
+        let json = r##"{"id":1,"name":null,"color":"#3498db","zones":[]}"##;
+        let restored: SessionSynth = serde_json::from_str(json).unwrap();
+        assert!(!restored.settings.play_pattern.enabled);
+        assert_eq!(restored.settings.play_pattern.steps, vec![true]);
+    }
+
+    /// An invalid pattern (too long, not a multiple of N, all unchecked,
+    /// zero sections) is normalized on load instead of rejecting the file.
+    #[test]
+    fn invalid_play_patterns_are_normalized_on_load() {
+        let mut entry = session_synth(1);
+        entry.settings.play_pattern = crate::state::PlayPattern {
+            enabled: true,
+            steps: vec![false; 6],
+            sections: 0,
+        };
+        let mut file = session_with(vec![entry]);
+        normalize_play_patterns(&mut file, 4);
+        let pattern = &file.synths[0].settings.play_pattern;
+        assert_eq!(pattern.steps, vec![true, false, false, false]);
+        assert_eq!(pattern.sections, 1);
+        assert!(validate_session(&file).is_ok());
+
+        let mut entry = session_synth(1);
+        entry.settings.play_pattern = crate::state::PlayPattern {
+            enabled: true,
+            steps: vec![true; 20],
+            sections: 5,
+        };
+        let mut file = session_with(vec![entry]);
+        normalize_play_patterns(&mut file, 4);
+        let pattern = &file.synths[0].settings.play_pattern;
+        assert_eq!(pattern.steps.len(), 16);
+        assert_eq!(pattern.sections, 4);
+        assert!(pattern.steps.iter().all(|step| *step));
     }
 }

@@ -1930,7 +1930,7 @@ button.toggle-btn.active:hover {
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  min-width: 6rem;
+  width: 5rem;
   height: 1.75rem;
   padding: 0 10px;
   border: none;
@@ -2050,12 +2050,13 @@ button.toggle-btn.active:hover {
 
 .hue-range-segment {
   position: absolute;
-  top: 0;
-  height: 0.3rem;
+  top: 2px;
+  height: 2px;
   box-sizing: border-box;
   background-color: rgba(58, 123, 213, 0.28);
-  border-left: 1px solid #333;
-  border-right: 1px solid #333;
+  border-left: 2px solid #333;
+  border-right: 2px solid #333;
+  border-radius: 2px;
 }
 
 .hue-range-label {
@@ -2267,6 +2268,70 @@ button.toggle-btn.active:hover {
   cursor: default;
 }
 
+.synth-play-pattern-section {
+  display: none;
+}
+
+.synth-block.play-pattern-on .synth-play-pattern-section {
+  display: flex;
+}
+
+.synth-play-pattern-section .synth-section-header {
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+}
+
+.synth-play-pattern-section .synth-section-title {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.play-pattern-steps {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.play-pattern-step {
+  flex: 0 0 auto;
+  width: 0.6rem;
+  height: 0.6rem;
+  padding: 0;
+  border: 1px solid #888;
+  border-radius: 50%;
+  background-color: transparent;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.play-pattern-step:hover {
+  border-color: #e0e0e0;
+}
+.play-pattern-step.active {
+  border-color: #3a7bd5;
+  background-color: #3a7bd5;
+}
+.play-pattern-step.section-end {
+  margin-right: 0.25rem;
+}
+.play-pattern-step.current {
+  box-shadow: 0 0 0 2px rgba(224, 224, 224, 0.45);
+}
+.play-pattern-step.refused {
+  animation: play-pattern-refused 0.4s ease;
+}
+
+@keyframes play-pattern-refused {
+  0%, 100% {
+    background-color: #3a7bd5;
+    border-color: #3a7bd5;
+  }
+  50% {
+    background-color: #c0392b;
+    border-color: #c0392b;
+  }
+}
 .note-index {
   font-size: 0.75em;
   vertical-align: baseline;

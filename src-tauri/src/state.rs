@@ -68,6 +68,15 @@ pub struct SynthStateEvent {
     pub state: SynthPlaybackState,
 }
 
+/// Payload of the `synth-play-pattern` event: the pattern of one synth after
+/// an external change (a numerator change remaps every pattern on the
+/// backend side, the source of truth), so the UI can redraw its grid.
+#[derive(Serialize, Clone)]
+pub struct PlayPatternEvent {
+    pub id: u32,
+    pub pattern: PlayPattern,
+}
+
 /// Selection zone model: exact connected components of grid cells
 /// (see the `zone` module). A synth's selection is a list of disjoint
 /// connected zones; empty = nothing selected.
@@ -628,6 +637,7 @@ impl Synth {
         self.playback.tempo_accumulator = 0.0;
         self.playback.start_pending = false;
         self.playback.stop_pending = false;
+        self.playback.pattern_step = 0;
         self.release_notes(midi);
     }
 
@@ -668,6 +678,182 @@ pub fn normalize_tempo_ratio(ratio: f64) -> f64 {
         .copied()
         .find(|exact| (exact - clamped).abs() < 0.02)
         .unwrap_or(clamped)
+}
+
+/// Per-synth pattern deciding on which of its own steps the pixels are
+/// played. The pattern is counted in the synth's steps (its tempo ratio),
+/// never in raw metronome beats. Its length is `sections * N` (N being the
+/// global time signature's numerator) and never exceeds 16; a step that is
+/// not checked is a rest that leaves the pixel playhead on the same pixel.
+///
+/// The invariant "at least one checked step" must hold everywhere: in the
+/// UI, in the commands that update it, and after a session load (see
+/// [`PlayPattern::sanitized`], [`PlayPattern::normalized_for`] and the
+/// defensive guard of [`PlayPattern::plays`]).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct PlayPattern {
+    /// Off by default: the historical behaviour plays every step.
+    pub enabled: bool,
+    /// One entry per step, `true` = play. Length ≤ `MAX_STEPS`.
+    pub steps: Vec<bool>,
+    /// Number of N-step sections; `steps.len() == sections * N` when N is
+    /// known (the commands validate it, a session load normalizes it).
+    pub sections: u8,
+}
+
+impl Default for PlayPattern {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            steps: vec![true],
+            sections: 1,
+        }
+    }
+}
+
+impl PlayPattern {
+    /// Hard cap of the pattern length, in steps.
+    pub const MAX_STEPS: usize = 16;
+
+    /// Number of steps actually read: the stored length capped to 16, at
+    /// least one (a corrupted empty pattern still has a single step).
+    pub fn step_count(&self) -> usize {
+        self.steps.len().clamp(1, Self::MAX_STEPS)
+    }
+
+    /// Whether the step at `index` plays. Disabled = every step plays, so
+    /// the historical behaviour is strictly unchanged. An invalid pattern
+    /// (empty, or no checked step at all) is treated defensively as "first
+    /// step checked": a corrupted value can never freeze a synth forever.
+    pub fn plays(&self, index: usize) -> bool {
+        if !self.enabled {
+            return true;
+        }
+        let count = self.step_count();
+        if self.steps.is_empty() || !self.steps.iter().take(count).any(|&step| step) {
+            return index.is_multiple_of(count);
+        }
+        self.steps[index % count]
+    }
+
+    /// A copy with the N-independent invariant restored: at most 16 steps,
+    /// nothing empty, at least one checked step, at least one section.
+    pub fn sanitized(&self) -> Self {
+        let mut steps: Vec<bool> = self.steps.iter().copied().take(Self::MAX_STEPS).collect();
+        if steps.is_empty() {
+            steps.push(true);
+        } else if !steps.iter().any(|&step| step) {
+            steps[0] = true;
+        }
+        Self {
+            enabled: self.enabled,
+            steps,
+            sections: self.sections.clamp(1, Self::MAX_STEPS as u8),
+        }
+    }
+
+    /// A copy normalized against the current time signature numerator:
+    /// truncates to the largest whole number of N-step sections that fits
+    /// in 16 (an empty/odd pattern falls back to one section), derives the
+    /// section count from the actual length, and checks the first step when
+    /// no step is left checked. Used on session load and on synth creation,
+    /// where the pattern may predate a numerator change.
+    pub fn normalized_for(&self, numerator: usize) -> Self {
+        let n = numerator.clamp(1, Self::MAX_STEPS);
+        let mut steps: Vec<bool> = self.steps.iter().copied().take(Self::MAX_STEPS).collect();
+        let usable = (steps.len() / n) * n;
+        if usable == 0 {
+            steps = vec![false; n];
+        } else {
+            steps.truncate(usable);
+        }
+        if !steps.iter().any(|&step| step) {
+            steps[0] = true;
+        }
+        let sections = (steps.len() / n).max(1) as u8;
+        Self {
+            enabled: self.enabled,
+            steps,
+            sections,
+        }
+    }
+
+    /// Appends a copy of the last section, unless the total length would
+    /// exceed 16 steps. Returns `None` when the limit is reached.
+    pub fn with_added_section(&self, numerator: usize) -> Option<Self> {
+        let n = numerator.clamp(1, Self::MAX_STEPS);
+        let base = self.normalized_for(n);
+        if base.steps.len() + n > Self::MAX_STEPS {
+            return None;
+        }
+        let last = base.steps[base.steps.len() - n..].to_vec();
+        let mut steps = base.steps;
+        steps.extend(last);
+        Some(Self {
+            enabled: base.enabled,
+            sections: (steps.len() / n) as u8,
+            steps,
+        })
+    }
+
+    /// Removes the last section, whether it holds checked steps or not,
+    /// unless it is the only one. The removal is always allowed by the
+    /// "at least one checked step" invariant: when the remaining steps are
+    /// all unchecked (the checked ones lived in the removed section), the
+    /// first step is checked.
+    pub fn with_removed_section(&self, numerator: usize) -> Option<Self> {
+        let n = numerator.clamp(1, Self::MAX_STEPS);
+        let base = self.normalized_for(n);
+        let len = base.steps.len();
+        if len <= n {
+            return None;
+        }
+        let mut steps = base.steps[..len - n].to_vec();
+        if !steps.iter().any(|&step| step) {
+            steps[0] = true;
+        }
+        Some(Self {
+            enabled: base.enabled,
+            sections: (steps.len() / n) as u8,
+            steps,
+        })
+    }
+
+    /// Section-by-section remap of the pattern when the time signature's
+    /// numerator changes. Grown sections get empty steps appended; shrunk
+    /// ones lose their last steps. If the total length then exceeds 16,
+    /// whole sections are dropped from the end (the first one is always
+    /// kept, N ≤ 16). An all-unchecked result checks its first step.
+    pub fn remapped(&self, old_numerator: usize, new_numerator: usize) -> Self {
+        let old_n = old_numerator.clamp(1, Self::MAX_STEPS);
+        let new_n = new_numerator.clamp(1, Self::MAX_STEPS);
+        let base = self.normalized_for(old_n);
+        let mut steps = Vec::with_capacity(base.steps.len().max(new_n));
+        for section in base.steps.chunks(old_n) {
+            if new_n > old_n {
+                steps.extend_from_slice(section);
+                let grown = steps.len() + (new_n - old_n);
+                steps.resize(grown, false);
+            } else {
+                steps.extend_from_slice(&section[..new_n.min(section.len())]);
+            }
+        }
+        while steps.len() > Self::MAX_STEPS {
+            let kept = steps.len() - new_n;
+            steps.truncate(kept);
+        }
+        if steps.is_empty() {
+            steps.push(true);
+        } else if !steps.iter().any(|&step| step) {
+            steps[0] = true;
+        }
+        Self {
+            enabled: self.enabled,
+            sections: (steps.len() / new_n).max(1) as u8,
+            steps,
+        }
+    }
 }
 
 /// Per-synth configuration: every field saved in a session's synth entry
@@ -725,6 +911,11 @@ pub struct SynthConfig {
     /// the signature's numerator are unused. Defaults to the 4/4 hierarchy.
     #[serde(default = "default_accent_pattern")]
     pub accent_pattern: [AccentLevel; 16],
+    /// Play pattern: the steps of this synth's own tempo on which a pixel is
+    /// actually played. Disabled by default (every step plays, the
+    /// historical behaviour); its length is a whole number of sections of N
+    /// steps (N = global numerator) and never exceeds 16.
+    pub play_pattern: PlayPattern,
 }
 
 /// Default silence pattern: every step is a silence (rest) except the four
@@ -778,6 +969,7 @@ impl Default for SynthConfig {
             silence_pattern_repeat: false,
             accent_enabled: false,
             accent_pattern: TimeSignature::FourFour.default_accent_pattern(),
+            play_pattern: PlayPattern::default(),
         }
     }
 }
@@ -807,6 +999,7 @@ impl SynthConfig {
         config.scale = self.scale.sanitized();
         config.scale_root = self.scale_root.min(11);
         config.chance_probability = self.chance_probability.clamp(1, 100);
+        config.play_pattern = self.play_pattern.sanitized();
         config
     }
 
@@ -853,6 +1046,9 @@ pub struct Playback {
     pub start_pending: bool, // first step not played yet (launch pending; see `should_launch`)
     pub stop_pending: bool, // leaving a scene: stop at the next launch boundary
     pub upcoming_seq: u64,  // monotonic counter of the `synth-pixel-upcoming` announcements
+    /// Index of the play pattern's next step (volatile, never serialized).
+    /// Independent of the pixel cursor: reset at play / rewind / stop.
+    pub pattern_step: usize,
 }
 
 impl Default for Playback {
@@ -878,6 +1074,7 @@ impl Default for Playback {
             start_pending: false,
             stop_pending: false,
             upcoming_seq: 0,
+            pattern_step: 0,
         }
     }
 }
@@ -1151,5 +1348,317 @@ mod tests {
         assert_eq!(parsed.denominator(), 16);
         // Malformed input is rejected
         assert!(serde_json::from_value::<TimeSignature>(serde_json::json!("nope")).is_err());
+    }
+
+    fn steps(len: usize, checked: &[usize]) -> Vec<bool> {
+        let mut steps = vec![false; len];
+        for &i in checked {
+            steps[i] = true;
+        }
+        steps
+    }
+
+    #[test]
+    fn play_pattern_disabled_plays_every_step() {
+        let pattern = PlayPattern {
+            enabled: false,
+            steps: steps(4, &[]),
+            sections: 1,
+        };
+        for index in 0..32 {
+            assert!(pattern.plays(index), "index {index}");
+        }
+    }
+
+    #[test]
+    fn play_pattern_resolves_each_section_and_loops() {
+        // N = 4, four sections (16 steps): only steps 0, 5, 9 and 15 play
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(16, &[0, 5, 9, 15]),
+            sections: 4,
+        };
+        for (index, plays) in [
+            (0, true),
+            (1, false),
+            (4, false),
+            (5, true),
+            (9, true),
+            (14, false),
+            (15, true),
+        ] {
+            assert_eq!(pattern.plays(index), plays, "index {index}");
+        }
+        // The pattern loops on its own length, independently of the image
+        for index in 0..16 {
+            assert_eq!(pattern.plays(index), pattern.plays(index + 16));
+        }
+    }
+
+    #[test]
+    fn play_pattern_handles_one_and_sixteen_step_lengths() {
+        // N = 1: a single checked step loops on itself
+        let one = PlayPattern {
+            enabled: true,
+            steps: vec![true],
+            sections: 1,
+        };
+        assert!(one.plays(1));
+        assert!(one.plays(2));
+
+        // N = 1 with a rest: the second step does not play
+        let one_with_rest = PlayPattern {
+            enabled: true,
+            steps: vec![true, false],
+            sections: 2,
+        };
+        assert!(!one_with_rest.plays(1));
+        assert!(one_with_rest.plays(2));
+
+        // N = 16: no section can be added, but the first step plays
+        let sixteen = PlayPattern {
+            enabled: true,
+            steps: steps(16, &[0]),
+            sections: 1,
+        };
+        assert!(sixteen.plays(0));
+        assert!(!sixteen.plays(1));
+    }
+
+    #[test]
+    fn play_pattern_sanitizes_the_invariant() {
+        // Empty -> one checked step
+        let empty = PlayPattern {
+            enabled: true,
+            steps: vec![],
+            sections: 0,
+        }
+        .sanitized();
+        assert_eq!(empty.steps, vec![true]);
+        assert_eq!(empty.sections, 1);
+
+        // All unchecked -> first step checked, length capped to 16
+        let all_false = PlayPattern {
+            enabled: true,
+            steps: vec![false; 20],
+            sections: 9,
+        }
+        .sanitized();
+        assert_eq!(all_false.steps.len(), 16);
+        assert!(all_false.steps[0]);
+        assert!(all_false.steps[1..].iter().all(|step| !step));
+    }
+
+    #[test]
+    fn play_pattern_defensive_guard_treats_an_invalid_pattern_as_first_step_checked() {
+        // A corrupted in-memory pattern (no checked step) still plays on
+        // the first step of its length, so a synth can never freeze.
+        let invalid = PlayPattern {
+            enabled: true,
+            steps: vec![false; 4],
+            sections: 1,
+        };
+        assert!(invalid.plays(0));
+        assert!(!invalid.plays(1));
+        assert!(invalid.plays(4));
+
+        // An empty pattern behaves like a single checked step.
+        let empty = PlayPattern {
+            enabled: true,
+            steps: vec![],
+            sections: 0,
+        };
+        assert!(empty.plays(0));
+        assert!(empty.plays(1));
+    }
+
+    #[test]
+    fn missing_play_pattern_defaults_to_disabled() {
+        let config: SynthConfig = serde_json::from_str("{}").unwrap();
+        assert!(!config.play_pattern.enabled);
+        assert_eq!(config.play_pattern.steps, vec![true]);
+    }
+
+    #[test]
+    fn play_pattern_serializes_enabled_steps_and_sections() {
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: vec![true, false, false, false],
+            sections: 1,
+        };
+        let value = serde_json::to_value(&pattern).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "enabled": true,
+                "steps": [true, false, false, false],
+                "sections": 1,
+            })
+        );
+        let restored: PlayPattern = serde_json::from_value(value).unwrap();
+        assert_eq!(restored, pattern);
+    }
+
+    #[test]
+    fn play_pattern_normalized_for_truncates_and_repairs() {
+        // A session saved under another numerator: 6 steps with N = 4 is
+        // truncated to one whole section, first step checked
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(6, &[]),
+            sections: 0,
+        }
+        .normalized_for(4);
+        assert_eq!(pattern.steps, vec![true, false, false, false]);
+        assert_eq!(pattern.sections, 1);
+        assert!(pattern.plays(0));
+        assert!(!pattern.plays(1));
+
+        // Longer than 16: the largest whole number of sections is kept
+        let long = PlayPattern {
+            enabled: true,
+            steps: steps(20, &[0]),
+            sections: 5,
+        }
+        .normalized_for(4);
+        assert_eq!(long.steps.len(), 16);
+        assert_eq!(long.sections, 4);
+    }
+
+    #[test]
+    fn play_pattern_adds_a_copy_of_the_last_section() {
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(4, &[0]),
+            sections: 1,
+        };
+        let added = pattern.with_added_section(4).unwrap();
+        assert_eq!(added.steps, steps(8, &[0, 4]));
+        assert_eq!(added.sections, 2);
+
+        // Up to four sections at N = 4, never more
+        let full = PlayPattern {
+            enabled: true,
+            steps: steps(16, &[0]),
+            sections: 4,
+        };
+        assert!(full.with_added_section(4).is_none());
+        assert!(full.with_added_section(5).is_none()); // 16 + 5 > 16
+    }
+
+    #[test]
+    fn play_pattern_removes_only_the_last_section() {
+        // Filled last section: its steps disappear
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(8, &[0, 5]),
+            sections: 2,
+        };
+        let removed = pattern.with_removed_section(4).unwrap();
+        assert_eq!(removed.steps, steps(4, &[0]));
+        assert_eq!(removed.sections, 1);
+
+        // Empty last section: still removable
+        let empty_last = PlayPattern {
+            enabled: true,
+            steps: steps(8, &[0]),
+            sections: 2,
+        };
+        let removed = empty_last.with_removed_section(4).unwrap();
+        assert_eq!(removed.steps, steps(4, &[0]));
+
+        // The first section is never removed
+        assert!(removed.with_removed_section(4).is_none());
+    }
+
+    #[test]
+    fn play_pattern_removing_the_only_checked_section_checks_the_first_step() {
+        // All checked steps live in the last section: after its removal the
+        // remaining section would be empty, so its first step is checked
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(8, &[5]),
+            sections: 2,
+        };
+        let removed = pattern.with_removed_section(4).unwrap();
+        assert_eq!(removed.steps, steps(4, &[0]));
+        assert!(removed.plays(0));
+    }
+
+    #[test]
+    fn play_pattern_remap_grows_each_section_with_empty_steps() {
+        // N = 4 -> 5: one empty step appended to each section
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(8, &[0, 5]),
+            sections: 2,
+        };
+        let remapped = pattern.remapped(4, 5);
+        assert_eq!(remapped.steps, steps(10, &[0, 6]));
+        assert_eq!(remapped.sections, 2);
+
+        // N = 4 -> 6: two sections still fit (12 steps)
+        let remapped = pattern.remapped(4, 6);
+        assert_eq!(remapped.steps.len(), 12);
+        assert!(remapped.steps[7]); // step 5 of the second section
+    }
+
+    #[test]
+    fn play_pattern_remap_drops_whole_sections_from_the_end() {
+        // Four 4-step sections -> N = 5 would need 20 steps: only the first
+        // three sections fit in 16, the last one is dropped
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(16, &[0, 15]),
+            sections: 4,
+        };
+        let remapped = pattern.remapped(4, 5);
+        assert_eq!(remapped.steps.len(), 15);
+        assert_eq!(remapped.sections, 3);
+        // The checked step of the dropped last section is gone
+        assert!(remapped.plays(0));
+        assert!(!remapped.plays(1));
+
+        // N = 4 -> 9: a single section remains
+        let remapped = pattern.remapped(4, 9);
+        assert_eq!(remapped.steps.len(), 9);
+        assert_eq!(remapped.sections, 1);
+    }
+
+    #[test]
+    fn play_pattern_remap_shrinks_each_section() {
+        // N = 5 -> 3: the last two steps of each section are removed
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(10, &[0, 6]),
+            sections: 2,
+        };
+        let remapped = pattern.remapped(5, 3);
+        assert_eq!(remapped.steps, steps(6, &[0, 4]));
+        assert_eq!(remapped.sections, 2);
+    }
+
+    #[test]
+    fn play_pattern_remap_checks_the_first_step_when_it_would_be_empty() {
+        // Growing 4-step sections drops the last one, which held the only
+        // checked step: the remaining pattern is empty and gets its first
+        // step checked
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(16, &[15]),
+            sections: 4,
+        };
+        let remapped = pattern.remapped(4, 5);
+        assert!(remapped.steps[0]);
+        assert!(remapped.steps.iter().skip(1).all(|step| !step));
+
+        // Shrinking drops the checked last steps of a section
+        let pattern = PlayPattern {
+            enabled: true,
+            steps: steps(4, &[3]),
+            sections: 1,
+        };
+        let remapped = pattern.remapped(4, 3);
+        assert_eq!(remapped.steps, steps(3, &[0]));
     }
 }

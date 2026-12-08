@@ -30,6 +30,9 @@ import {
     sendSynthZones, sendSynthMuteZones, sendSynthNoteRanges, sendSynthNoteLengths,
     clipMuteZonesToSelection,
 } from './selection.js';
+import {
+    normalizePattern, withEnabled, canAddSection, canRemoveSection, toggleStep,
+} from './play-pattern.js';
 import { startZonePicking, cancelZonePicking, setWandAdjacent, isZoneMode, isZonePickingId, remapZonePickIds } from './selection.js';
 import { toggleGridNoteInfo, cancelGridNoteInfo, gridNoteState } from './selection.js';
 import { resetHistory } from './history.js';
@@ -110,6 +113,97 @@ function renderAccentGrid(el) {
 // so the number of slots (one per beat unit) did too.
 export function refreshAccentGrids() {
     synthListBody.querySelectorAll('.synth-block').forEach(renderAccentGrid);
+}
+
+// Numerator of the global time signature, used by the play pattern's N-step
+// sections (same source as the accent grid's slot count).
+function playPatternNumerator() {
+    return accentSlotCount();
+}
+
+// Re-renders a card's play-pattern grid: only the steps of the current
+// length are shown, the section ends get a visual gap, and the add/remove
+// actions are disabled (with their contextual help) at their limits.
+function renderPlayPattern(el) {
+    const n = playPatternNumerator();
+    const pattern = normalizePattern(el._playPattern, n);
+    el._playPattern = pattern;
+    const length = pattern.steps.length;
+
+    el.querySelectorAll('.play-pattern-step').forEach((btn, i) => {
+        const inRange = i < length;
+        btn.classList.toggle('hidden', !inRange);
+        btn.classList.toggle('active', inRange && pattern.steps[i]);
+        btn.classList.toggle('section-end', inRange && (i + 1) % n === 0 && i + 1 < length && n < length);
+    });
+
+    const addBtn = el.querySelector('.synth-play-pattern-add');
+    const removeBtn = el.querySelector('.synth-play-pattern-remove');
+    addBtn.disabled = !canAddSection(pattern, n);
+    removeBtn.disabled = !canRemoveSection(pattern, n);
+    for (const [btn, key] of [
+        [addBtn, addBtn.disabled ? 'synth.playPatternAddLimit' : 'synth.playPatternSectionAdd'],
+        [removeBtn, removeBtn.disabled ? 'synth.playPatternMinSection' : 'synth.playPatternSectionRemove'],
+    ]) {
+        btn.dataset.i18nTitle = key;
+        btn.title = t(key);
+        btn.setAttribute('aria-label', t(key));
+    }
+}
+
+// Reflects a play pattern (backend state, session restore or copy) on its
+// card: the toggle button, the grid's visibility and its steps. `pattern`
+// is normalized against the current numerator before being displayed.
+export function applyPlayPattern(el, pattern) {
+    const normalized = normalizePattern(pattern, playPatternNumerator());
+    el._playPattern = normalized;
+    const on = normalized.enabled;
+    el.classList.toggle('play-pattern-on', on);
+    const toggle = el.querySelector('.synth-play-pattern');
+    if (toggle) {
+        toggle.classList.toggle('active', on);
+        toggle.setAttribute('aria-pressed', String(on));
+    }
+    renderPlayPattern(el);
+    if (!on) clearPlayPatternStep(el.dataset.synthId);
+}
+
+// Highlights the pattern step just played (the backend sends its index in
+// `synth-pixel-tick`; only played steps are announced, exactly like the
+// image playhead which does not move on a rest).
+export function markPlayPatternStep(id, step) {
+    const el = synthElementById(Number(id));
+    if (!el || !el.classList.contains('play-pattern-on')) return;
+    const index = Number(step);
+    if (!Number.isInteger(index)) return;
+    el.querySelectorAll('.play-pattern-step').forEach((btn, i) => {
+        btn.classList.toggle('current', i === index);
+    });
+}
+
+// Removes the current-step highlight (stop, disable, session change).
+export function clearPlayPatternStep(id) {
+    const el = synthElementById(Number(id));
+    if (!el) return;
+    el.querySelectorAll('.play-pattern-step').forEach(btn => btn.classList.remove('current'));
+}
+
+// Brief red flash on a step whose unchecking was refused (the pattern must
+// keep at least one checked step), with the rule as contextual help.
+function flashPlayPatternStep(btn) {
+    btn.classList.remove('refused');
+    void btn.offsetWidth; // restart the CSS animation
+    btn.classList.add('refused');
+    const previous = btn.title;
+    const previousKey = btn.dataset.i18nTitle;
+    btn.dataset.i18nTitle = 'synth.playPatternMinStep';
+    btn.title = t('synth.playPatternMinStep');
+    clearTimeout(btn._refuseTimer);
+    btn._refuseTimer = setTimeout(() => {
+        btn.classList.remove('refused');
+        btn.title = previous;
+        if (previousKey) btn.dataset.i18nTitle = previousKey;
+    }, 1200);
 }
 
 // Expands one synth card and collapses the others; the paired tab follows.
@@ -384,6 +478,9 @@ export function applySynthConfig(el, cfg) {
     updateHueRuler(el);
     // The note-range summary follows the restored mode, ranges and scale
     updateNoteRangeInfo(el);
+    // Play pattern: disabled by default; sessions and templates saved before
+    // the option existed have no field and fall back to "every step plays".
+    applyPlayPattern(el, cfg.play_pattern);
 }
 
 // One bass/medium/treble filter group: used four times per card
@@ -656,6 +753,73 @@ export function createSynthElement(id, cfg = null) {
     tab.addEventListener('wheel', onVolumeWheel, { passive: false });
     // Mute button (the speaker icon): same toggle as the Alt+1-8 shortcut
     el.querySelector('.synth-mute').addEventListener('click', () => toggleSynthMute(id));
+
+    // ---- Synth play pattern: only the checked steps play a pixel ----
+    // The toggle sits next to the volume; the grid only shows while it is
+    // on. Every update goes through the backend (source of truth) and is
+    // reflected from the returned pattern: section addition/removal and the
+    // 16-step cap are validated in Rust, like the "at least one checked
+    // step" invariant.
+    const playPatternBtn = el.querySelector('.synth-play-pattern');
+    const playPatternAddBtn = el.querySelector('.synth-play-pattern-add');
+    const playPatternRemoveBtn = el.querySelector('.synth-play-pattern-remove');
+    const playPatternStepButtons = Array.from(el.querySelectorAll('.play-pattern-step'));
+
+    const persistPlayPattern = (pattern) => invoke('set_synth_play_pattern', {
+        id,
+        enabled: pattern.enabled,
+        steps: pattern.steps,
+        sections: pattern.sections,
+    });
+
+    playPatternBtn.addEventListener('click', async () => {
+        const enabled = !el.classList.contains('play-pattern-on');
+        const pattern = withEnabled(el._playPattern, enabled, playPatternNumerator());
+        try {
+            applyPlayPattern(el, await persistPlayPattern(pattern));
+            appEvents.emit('session-dirty');
+        } catch (err) {
+            console.error('Error in set_synth_play_pattern:', err);
+        }
+    });
+
+    playPatternStepButtons.forEach((btn, index) => {
+        btn.addEventListener('click', async () => {
+            const { pattern, refused } = toggleStep(el._playPattern, playPatternNumerator(), index);
+            if (refused) {
+                flashPlayPatternStep(btn);
+                return;
+            }
+            try {
+                applyPlayPattern(el, await persistPlayPattern(pattern));
+                appEvents.emit('session-dirty');
+            } catch (err) {
+                console.error('Error in set_synth_play_pattern:', err);
+            }
+        });
+    });
+
+    playPatternAddBtn.addEventListener('click', async () => {
+        if (!canAddSection(el._playPattern, playPatternNumerator())) return;
+        try {
+            const pattern = await invoke('add_synth_play_pattern_section', { id });
+            applyPlayPattern(el, pattern);
+            appEvents.emit('session-dirty');
+        } catch (err) {
+            console.error('Error in add_synth_play_pattern_section:', err);
+        }
+    });
+
+    playPatternRemoveBtn.addEventListener('click', async () => {
+        if (!canRemoveSection(el._playPattern, playPatternNumerator())) return;
+        try {
+            const pattern = await invoke('remove_synth_play_pattern_section', { id });
+            applyPlayPattern(el, pattern);
+            appEvents.emit('session-dirty');
+        } catch (err) {
+            console.error('Error in remove_synth_play_pattern_section:', err);
+        }
+    });
 
     // LFO modulation target: the channel volume can be driven by an image LFO.
     // The effective value is pushed to the backend by the LFO loop; the target
@@ -1563,6 +1727,7 @@ export async function stopSynthPlayback(id, el) {
     await invoke('stop_synth', { id })
         .catch(err => console.error('Error while stopping the synth:', err));
     setSynthPlaying(id, false);
+    clearPlayPatternStep(id);
     await hooks.stopMetronomeIfIdle();
     // Unlock this synth's controls
     setSynthControlsLocked(el, false);

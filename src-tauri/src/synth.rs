@@ -5,8 +5,8 @@ use crate::metronome::{remapped_cursor, MetronomeState};
 use crate::midi::{ProgramEvent, VolumeEvent};
 use crate::state::{
     normalize_note_lengths, normalize_tempo_ratio, AccentLevel, ImageState, LaunchQuantize,
-    MidiState, NoteLength, NoteMapping, ProgramState, ReadingDirection, Scale, Synth, SynthMode,
-    SynthPlaybackState, SynthState, SynthStateEvent, SynthView, Zone,
+    MidiState, NoteLength, NoteMapping, PlayPattern, ProgramState, ReadingDirection, Scale, Synth,
+    SynthMode, SynthPlaybackState, SynthState, SynthStateEvent, SynthView, Zone,
 };
 use crate::zone::normalize_zones;
 use serde::Serialize;
@@ -58,7 +58,13 @@ pub fn add_synth(
     config_state: State<ConfigState>,
     state: State<SynthState>,
 ) -> Result<SynthView, AppError> {
-    let template = config_state.config.lock_safe().default_synth.clone();
+    let (template, numerator) = {
+        let config = config_state.config.lock_safe();
+        (
+            config.default_synth.clone(),
+            config.time_signature.numerator(),
+        )
+    };
 
     let mut next_id = state.next_id.lock_safe();
     let id = *next_id;
@@ -77,6 +83,9 @@ pub fn add_synth(
 
     let mut synth = template.to_synth(id);
     synth.display_number = display_number;
+    // The template (config file or default) may predate a numerator change:
+    // normalize its play pattern against the current N.
+    synth.config.play_pattern = synth.config.play_pattern.normalized_for(numerator);
     {
         let mut synths = state.synths.lock_safe();
         synth.config.channel = first_free_channel(&synths);
@@ -185,14 +194,22 @@ pub fn set_synth_order(order: Vec<u32>, state: State<SynthState>) -> Result<(), 
     renumber_synths(&mut synths, &mut next_id, &order)
 }
 
+/// Puts a synth's playhead back at the start of its sequence: the pixel
+/// cursor, the deferred one-shot end, the tempo accumulator and the play
+/// pattern index. Pure, so the rewind's counters are unit-tested.
+pub fn rewind_synth(synth: &mut Synth) {
+    synth.playback.cursor = 0;
+    synth.playback.end_pending = false;
+    synth.playback.tempo_accumulator = 0.0;
+    synth.playback.pattern_step = 0;
+}
+
 #[tauri::command]
 pub fn reset_synth_cursor(id: u32, state: State<SynthState>) -> Result<(), AppError> {
     let mut synths = state.synths.lock_safe();
     match synths.get_mut(&id) {
         Some(synth) => {
-            synth.playback.cursor = 0;
-            synth.playback.end_pending = false;
-            synth.playback.tempo_accumulator = 0.0;
+            rewind_synth(synth);
             Ok(())
         }
         None => Err(synth_not_found(id)),
@@ -214,6 +231,9 @@ fn arm_synth_playback(synth: &mut Synth, mode: LaunchQuantize) -> SynthPlaybackS
     // finished, or a manual step to the end) so the restart plays.
     // The cursor is preserved: playback resumes where it stopped.
     synth.playback.end_pending = false;
+    // The play pattern restarts from its first step on every play, like the
+    // other read counters (the pixel cursor itself resumes where it stopped).
+    synth.playback.pattern_step = 0;
     synth.playback_state()
 }
 
@@ -1361,6 +1381,150 @@ pub fn set_synth_accent(
     }
 }
 
+/// Validates a play-pattern update against the current time signature:
+/// non-empty, at most 16 steps, a whole number of N-step sections matching
+/// `sections`, and at least one checked step. Everything the UI cannot
+/// produce is refused here, the backend being the source of truth.
+fn validate_play_pattern(steps: &[bool], sections: u8, numerator: usize) -> Result<(), AppError> {
+    let n = numerator.clamp(1, PlayPattern::MAX_STEPS);
+    let valid = !steps.is_empty()
+        && steps.len() <= PlayPattern::MAX_STEPS
+        && sections > 0
+        && steps.len().is_multiple_of(n)
+        && steps.len() == sections as usize * n
+        && steps.iter().any(|&step| step);
+    if valid {
+        Ok(())
+    } else {
+        Err(err("play_pattern_invalid"))
+    }
+}
+
+/// Stores a validated play pattern on a synth (see
+/// [`validate_play_pattern`]). The pattern index restarts when the option is
+/// turned on or the length changes; editing a step keeps the current
+/// position.
+fn store_play_pattern(
+    synth: &mut Synth,
+    enabled: bool,
+    steps: Vec<bool>,
+    sections: u8,
+    numerator: usize,
+) -> Result<PlayPattern, AppError> {
+    validate_play_pattern(&steps, sections, numerator)?;
+    let previous = &synth.config.play_pattern;
+    let reset = (!previous.enabled && enabled) || previous.steps.len() != steps.len();
+    let pattern = PlayPattern {
+        enabled,
+        steps,
+        sections,
+    };
+    synth.config.play_pattern = pattern.clone();
+    if reset {
+        synth.playback.pattern_step = 0;
+    } else if !pattern.steps.is_empty() {
+        synth.playback.pattern_step %= pattern.steps.len();
+    }
+    Ok(pattern)
+}
+
+/// Stores the synth's play pattern: the steps of its own tempo on which a
+/// pixel is played, the others being rests that leave the playhead on the
+/// same pixel. Refuses a pattern without any checked step or longer than 16
+/// steps. Returns the stored pattern so the UI reflects the source of truth.
+#[tauri::command]
+pub fn set_synth_play_pattern(
+    id: u32,
+    enabled: bool,
+    steps: Vec<bool>,
+    sections: u8,
+    state: State<SynthState>,
+    config_state: State<ConfigState>,
+) -> Result<PlayPattern, AppError> {
+    // Configuration first, then synths (see locks.rs).
+    let numerator = config_state.config.lock_safe().time_signature.numerator();
+    let mut synths = state.synths.lock_safe();
+    let synth = synths.get_mut(&id).ok_or_else(|| synth_not_found(id))?;
+    store_play_pattern(synth, enabled, steps, sections, numerator)
+}
+
+/// Appends a section to the synth's play pattern: a copy of the previous
+/// section, checked steps included. Refused (as an invalid pattern) when the
+/// total length would exceed 16 steps. Returns the stored pattern.
+#[tauri::command]
+pub fn add_synth_play_pattern_section(
+    id: u32,
+    state: State<SynthState>,
+    config_state: State<ConfigState>,
+) -> Result<PlayPattern, AppError> {
+    let numerator = config_state.config.lock_safe().time_signature.numerator();
+    let mut synths = state.synths.lock_safe();
+    let synth = synths.get_mut(&id).ok_or_else(|| synth_not_found(id))?;
+    let pattern = synth
+        .config
+        .play_pattern
+        .with_added_section(numerator)
+        .ok_or_else(|| err("play_pattern_invalid"))?;
+    synth.config.play_pattern = pattern.clone();
+    synth.playback.pattern_step %= pattern.steps.len();
+    Ok(pattern)
+}
+
+/// Removes the last section of the synth's play pattern, filled or not.
+/// Refused when it is the only one. When the removal leaves no checked step
+/// (they all lived in the removed section), the first step is checked — the
+/// "at least one checked step" invariant always holds. Returns the stored
+/// pattern.
+#[tauri::command]
+pub fn remove_synth_play_pattern_section(
+    id: u32,
+    state: State<SynthState>,
+    config_state: State<ConfigState>,
+) -> Result<PlayPattern, AppError> {
+    let numerator = config_state.config.lock_safe().time_signature.numerator();
+    let mut synths = state.synths.lock_safe();
+    let synth = synths.get_mut(&id).ok_or_else(|| synth_not_found(id))?;
+    let pattern = synth
+        .config
+        .play_pattern
+        .with_removed_section(numerator)
+        .ok_or_else(|| err("play_pattern_invalid"))?;
+    synth.config.play_pattern = pattern.clone();
+    synth.playback.pattern_step %= pattern.steps.len();
+    Ok(pattern)
+}
+
+/// Remaps every synth's play pattern when the time signature's numerator
+/// changes (see [`PlayPattern::remapped`]): section by section, grown
+/// sections get empty steps, shrunk ones lose their last steps, and whole
+/// sections are dropped from the end when the result would exceed 16 steps.
+/// Pure over the synth map, so the remap is unit-tested without Tauri.
+/// Returns the changed patterns, sorted by id, so the caller can push them
+/// to the UI.
+pub fn remap_play_patterns(
+    synths: &mut HashMap<u32, Synth>,
+    old_numerator: usize,
+    new_numerator: usize,
+) -> Vec<(u32, PlayPattern)> {
+    let mut changed = Vec::new();
+    if old_numerator == new_numerator {
+        return changed;
+    }
+    for synth in synths.values_mut() {
+        let pattern = synth
+            .config
+            .play_pattern
+            .remapped(old_numerator, new_numerator);
+        if pattern != synth.config.play_pattern {
+            synth.config.play_pattern = pattern.clone();
+            synth.playback.pattern_step = 0;
+            changed.push((synth.id, pattern));
+        }
+    }
+    changed.sort_by_key(|(id, _)| *id);
+    changed
+}
+
 /// Computes the mute cells resulting from stamping the synth's silence
 /// pattern at the pixel (col, row), and returns the complete list of
 /// muted cells as (col, row) pairs. Read-only: the frontend rebuilds its
@@ -1621,6 +1785,7 @@ mod tests {
     fn arm_synth_playback_uses_the_mode_and_cancels_a_pending_stop() {
         let mut synth = Synth::new(1);
         synth.playback.stop_pending = true;
+        synth.playback.pattern_step = 5;
 
         assert_eq!(
             arm_synth_playback(&mut synth, LaunchQuantize::Beat),
@@ -1630,6 +1795,7 @@ mod tests {
         assert!(synth.playback.armed);
         assert!(!synth.playback.playing);
         assert!(!synth.playback.stop_pending);
+        assert_eq!(synth.playback.pattern_step, 0);
 
         synth.playback.playing = true;
         synth.playback.armed = false;
@@ -1955,5 +2121,103 @@ mod tests {
         for (i, &silent) in steps.iter().enumerate() {
             assert_eq!(silent, i % 4 != 0, "step {i}");
         }
+    }
+
+    fn play_pattern(steps: &[bool], sections: u8) -> PlayPattern {
+        PlayPattern {
+            enabled: true,
+            steps: steps.to_vec(),
+            sections,
+        }
+    }
+
+    #[test]
+    fn store_play_pattern_refuses_an_invalid_update() {
+        let mut synth = Synth::new(1);
+
+        // No checked step
+        assert!(store_play_pattern(&mut synth, true, vec![false; 4], 1, 4).is_err());
+        // Longer than 16 steps
+        assert!(store_play_pattern(&mut synth, true, vec![true; 17], 1, 4).is_err());
+        // Not a whole number of N-step sections
+        assert!(store_play_pattern(&mut synth, true, vec![true, false, false], 1, 4).is_err());
+        // Zero sections
+        assert!(store_play_pattern(&mut synth, true, vec![true; 4], 0, 4).is_err());
+        // The section count must match the length
+        assert!(store_play_pattern(&mut synth, true, vec![true; 8], 1, 4).is_err());
+
+        // Nothing was stored by the refused updates
+        assert!(!synth.config.play_pattern.enabled);
+        assert_eq!(synth.config.play_pattern, PlayPattern::default());
+    }
+
+    #[test]
+    fn store_play_pattern_accepts_and_restarts_the_index() {
+        let mut synth = Synth::new(1);
+        synth.playback.pattern_step = 3;
+
+        let stored =
+            store_play_pattern(&mut synth, true, vec![true, false, false, false], 1, 4).unwrap();
+        assert!(stored.enabled);
+        assert_eq!(stored.steps, vec![true, false, false, false]);
+        // Enabling from off restarts the pattern
+        assert_eq!(synth.playback.pattern_step, 0);
+
+        // Editing a step (same length) keeps the position
+        synth.playback.pattern_step = 2;
+        store_play_pattern(&mut synth, true, vec![true, true, false, false], 1, 4).unwrap();
+        assert_eq!(synth.playback.pattern_step, 2);
+
+        // A length change restarts the pattern (the position may point
+        // past the new length)
+        store_play_pattern(&mut synth, true, vec![true; 8], 2, 4).unwrap();
+        assert_eq!(synth.playback.pattern_step, 0);
+    }
+
+    #[test]
+    fn remap_play_patterns_updates_every_synth_and_reports_changes() {
+        let mut synths = state_with_ids(&[1, 2, 3]);
+        synths.get_mut(&1).unwrap().config.play_pattern =
+            play_pattern(&[true, false, false, false], 1);
+        synths.get_mut(&2).unwrap().config.play_pattern =
+            play_pattern(&[true, false, false, false, false, false, false, false], 2);
+        synths.get_mut(&2).unwrap().playback.pattern_step = 5;
+        // #3 keeps the disabled default: it is normalized too
+        let before = synths.get(&3).unwrap().config.play_pattern.clone();
+
+        let changed = remap_play_patterns(&mut synths, 4, 5);
+
+        // #1 and #2 changed (grown to 5-step sections); #3's 1-step default
+        // is normalized to a 5-step section and therefore changes as well
+        assert!(changed.iter().any(|(id, _)| *id == 1));
+        assert!(changed.iter().any(|(id, _)| *id == 2));
+        assert!(changed.iter().any(|(id, _)| *id == 3));
+        assert_eq!(synths.get(&1).unwrap().config.play_pattern.steps.len(), 5);
+        assert_eq!(synths.get(&2).unwrap().config.play_pattern.steps.len(), 10);
+        assert_eq!(synths.get(&2).unwrap().playback.pattern_step, 0);
+        assert_ne!(
+            synths.get(&3).unwrap().config.play_pattern,
+            before,
+            "the default pattern is normalized to the new N"
+        );
+
+        // Same numerator: nothing to do
+        assert!(remap_play_patterns(&mut synths, 5, 5).is_empty());
+    }
+
+    #[test]
+    fn rewind_synth_resets_the_pattern_index() {
+        let mut synth = Synth::new(1);
+        synth.playback.cursor = 7;
+        synth.playback.end_pending = true;
+        synth.playback.tempo_accumulator = 0.5;
+        synth.playback.pattern_step = 3;
+
+        rewind_synth(&mut synth);
+
+        assert_eq!(synth.playback.cursor, 0);
+        assert!(!synth.playback.end_pending);
+        assert_eq!(synth.playback.tempo_accumulator, 0.0);
+        assert_eq!(synth.playback.pattern_step, 0);
     }
 }

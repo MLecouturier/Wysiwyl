@@ -31,6 +31,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Launch quantization** — a global **Off / Beat / Bar** setting (next to the kill switch): a started synth waits for the next beat or bar of the metronome before its first note, its play button blinking on the beat while it is *armed*; **Off** starts immediately. Saved with the session. A second click on an armed synth cancels it; stop, the kill switch and the end of a one-shot always fire at once.
 - **Note lengths** — sixteenth, eighth, quarter, half, whole: the pixel's brightness picks its length; reverse, ternary (triplets), sustained/pizzicato articulation and legato are available.
 - **Timing** — quantize to the master bar (a step is forced on each period start, derived from the time signature) and chance (per-step play probability).
+- **Play pattern** — per-synth gate: only the checked steps of its own tempo play a pixel. The pattern is built from N-step sections (N = the time signature's numerator, up to 16 steps in total); checks and rests advance the pattern, a rest leaving the playhead on the same pixel, so no pixel is skipped. Sections can be added (a copy of the previous one) or the last one removed; at least one step always stays checked. Counted in the synth's steps, not in metronome beats.
 - **Accent** — per-beat velocity levels (off / weak / normal / strong), multiplied by global values from the config file.
 - **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range, whose bounds are marked under the hue-shift slider in linear mode.
 - **Scale** — snap the notes to a scale defined in the config file (the 14 built-ins are the defaults), with a selectable tonic (a scale holding all twelve semitones = no quantization).
@@ -55,7 +56,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 
 ### Work Sessions
 - A single **Browse** button under the viewer opens either an image or a session: an image starts a new untitled document (the previous image, adjustments, LFOs and synths are dropped); a `.wysiwyl` session restores the whole session.
-- Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, scenes, and every synth with its full configuration.
+- Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, scenes, and every synth with its full configuration (play patterns included).
 - The session save button sits next to **Browse**. It is only active when the document holds an image, at least one synth and unsaved changes. In that case a prompt offers to save before opening another file; opening is locked during playback. A dirty document without an image or a synth has nothing to save and is discarded without a prompt (on open or close). Until the new session is saved, the title bar shows the original image's name.
 - Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing a saveable session with unsaved changes prompts to save.
 

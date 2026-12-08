@@ -1,0 +1,74 @@
+// ==========================================================================
+// Synth play pattern (which steps of a synth's own tempo play a pixel)
+// ==========================================================================
+// A single line: the section title, up to 16 LFO-like dots (one per step) and
+// the two section buttons (− / +). Shown only while the option is enabled on
+// this card (.play-pattern-on, toggled by cards.js alongside the button's own
+// .active state). The grid is made of N-step sections, so every section end
+// gets a small gap; only the steps of the current length are visible.
+@use '../variables' as *;
+
+.synth-play-pattern-section { display: none; }
+
+.synth-block.play-pattern-on .synth-play-pattern-section { display: flex; }
+
+// The title, the dots and the two buttons must share one line.
+.synth-play-pattern-section .synth-section-header {
+    flex-wrap: nowrap;
+    gap: .25rem;
+}
+
+.synth-play-pattern-section .synth-section-title {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.play-pattern-steps {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: .2rem;
+    min-width: 0;
+}
+
+// One step: a small LFO-style dot, hollow when it is a rest and filled with
+// the active blue when it plays a pixel. The current playback step wears a
+// light halo; an unchecking refused by the invariant flashes red.
+.play-pattern-step {
+    flex: 0 0 auto;
+    width: .6rem;
+    height: .6rem;
+    padding: 0;
+    border: 1px solid $color-text-muted;
+    border-radius: 50%;
+    background-color: transparent;
+    cursor: pointer;
+    transition: background-color $transition-fast, border-color $transition-fast, box-shadow $transition-fast;
+
+    &:hover { border-color: $color-text-primary; }
+
+    &.active {
+        border-color: $color-accent;
+        background-color: $color-accent;
+    }
+
+    &.section-end { margin-right: .25rem; }
+
+    &.current {
+        box-shadow: 0 0 0 2px rgba($color-text-primary, .45);
+    }
+
+    &.refused { animation: play-pattern-refused .4s ease; }
+}
+
+@keyframes play-pattern-refused {
+    0%, 100% {
+        background-color: $color-accent;
+        border-color: $color-accent;
+    }
+
+    50% {
+        background-color: $color-stop;
+        border-color: $color-stop;
+    }
+}

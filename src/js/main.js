@@ -51,6 +51,7 @@ import {
     renumberSynthIds, configureSynthCards,
     toggleSynthMute, cancelTransientTools, setActiveSynth, clearActiveSynth,
     refreshAccentGrids, refreshMidiPortSelects, updateHueRuler, resetSynthCursor,
+    applyPlayPattern, markPlayPatternStep, clearPlayPatternStep,
 } from './synth/cards.js';
 import { initSynthMenu } from './synth/menu.js';
 import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
@@ -158,6 +159,12 @@ function applyConfig(config, { syncScales = false } = {}) {
     timeSignature.hydrate(config.time_signature);
     metronome.setBeatsPerBar(Number(String(config.time_signature).split('/')[0]));
     refreshAccentGrids();
+    // Play patterns are counted in N-step sections: re-render them once the
+    // new signature is in place (their remapped values follow through the
+    // `synth-play-pattern` event).
+    document.querySelectorAll('.synth-block').forEach(el => {
+        if (el._playPattern) applyPlayPattern(el, el._playPattern);
+    });
     // Undo/redo history depth for zone/silence edits
     setHistoryDepth(config.undo_depth);
     // Cursor lead: how far ahead of the sound the playhead is drawn (0 =
@@ -1328,6 +1335,22 @@ window.__TAURI__.event.listen('synth-state', (event) => {
     updateImageControlsLockState();
 });
 
+// A numerator change remaps the play patterns on the backend (source of
+// truth): redraw the affected cards from the event payload.
+window.__TAURI__.event.listen('synth-play-pattern', (event) => {
+    const { id, pattern } = event.payload;
+    const el = synthElementById(id);
+    if (!el) return;
+    applyPlayPattern(el, pattern);
+});
+
+// The halo follows every pattern step, rests included: a played step carries
+// its index in `synth-pixel-tick`, a rest announces it through this event.
+window.__TAURI__.event.listen('synth-play-pattern-step', (event) => {
+    const { id, step } = event.payload;
+    markPlayPatternStep(id, step);
+});
+
 // Automatic stop at the end of the sequence (non-loop mode)
 window.__TAURI__.event.listen('synth-stopped', async (event) => {
     const { id } = event.payload;
@@ -1336,6 +1359,7 @@ window.__TAURI__.event.listen('synth-stopped', async (event) => {
     if (!el) return;
     setSynthPlaying(id, false);
     eraseSynthCursor(id);
+    clearPlayPatternStep(id);
     syncPlayAllButton();
     await metronome.stopIfIdle();
     // Unlock this synth's controls
@@ -1345,9 +1369,14 @@ window.__TAURI__.event.listen('synth-stopped', async (event) => {
 
 // Receiving pixel ticks, one per synth
 window.__TAURI__.event.listen('synth-pixel-tick', (event) => {
-    const { id, cursor, w, h, r, g, b, velocity, muted, mode, note, voices } = event.payload;
+    const { id, cursor, w, h, r, g, b, velocity, muted, mode, note, voices, pattern_step } = event.payload;
     const el = synthElementById(id);
     if (!el) return;
+
+    // Play pattern: the tick carries the step that just played (only played
+    // steps are announced). A rest moves the pattern index without a tick,
+    // exactly like the image playhead, which stays on its pixel.
+    if (Number.isInteger(pattern_step)) markPlayPatternStep(id, pattern_step);
 
     // The tick carries the grid its cursor was computed on: during a
     // live column-count change, ticks emitted after the backend swap can
