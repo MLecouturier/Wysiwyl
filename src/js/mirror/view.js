@@ -57,8 +57,11 @@ const cursorLead = createCursorLead({ draw: drawCursorAhead });
 // Paints an announced pixel on the mirror's cursor layer: updates the entry
 // the main window already published for this synth (keeping its color / muted
 // flag), then repaints. A synth absent from the snapshot (not playing) is
-// ignored — the authoritative relay owns its removal.
+// ignored — the authoritative relay owns its removal. The announcement may
+// only carry a play-pattern step (a rest): the mirror has no cards, so there
+// is nothing to draw then.
 function drawCursorAhead(id, cursor, w, h) {
+    if (cursor === null || cursor === undefined) return;
     if (!cursorData) return;
     const entry = cursorData.find(c => c.id === id);
     if (!entry) return;
@@ -410,6 +413,10 @@ listen('mirror:zones', (event) => {
 listen('mirror:cursors', (event) => {
     applyCursors(event.payload.cursors);
 });
+
+// Synth id renumbering: this window's lead keeps its own per-synth
+// announcement sequences, so they follow the backend ids too.
+listen('mirror:renumbered', (event) => cursorLead.rekey(event.payload.order));
 
 // Viewer zoom/pan mirrored from the main window: every layout consumer
 // (both surfaces, the zone and cursor overlays, the effect masks) reads

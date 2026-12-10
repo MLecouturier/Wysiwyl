@@ -961,6 +961,9 @@ async function openFile() {
 
         // Nothing has been touched yet: stop the transport, then apply.
         cursorLead.cancelAll();
+        // The new document restarts every announcement sequence: the mirror's
+        // own lead must forget its high-water marks too.
+        mirror.pushRenumber([]);
         await invoke('panic_all')
             .catch(err => console.error('Error in panic_all:', err));
         await invoke('stop_metronome')
@@ -1128,19 +1131,27 @@ document.fonts.load('16px "Noto Music"', MUTE_GLYPH)
     .catch(err => console.error('Error while loading the Noto Music font:', err));
 document.fonts.ready.then(() => redrawAllHighlights());
 
-// ---------- Cursor lead ----------
-// Draws the playhead slightly ahead of the sound: the backend announces the
-// next pixel (`synth-pixel-upcoming`) with its due instant, the scheduler
-// paints it at `due - cursor_lead_ms` (see synth/cursor-lead.js). The lead is
-// 0 (disabled) until the config arrives, so the display matches the tick.
-// The scheduled draw is idempotent: it skips when the display already shows
-// the announced pixel (the authoritative tick may have corrected it first).
+// ---------- Playback lead ----------
+// Draws the playhead and the card's play-pattern step slightly ahead of the
+// sound: the backend announces the next step (`synth-pixel-upcoming`) with its
+// due instant, the scheduler paints it at `due - cursor_lead_ms` (see
+// synth/cursor-lead.js). The lead is 0 (disabled) until the config arrives, so
+// the display matches the tick. The scheduled draw is idempotent: it skips
+// when the display already shows the announced state (the authoritative tick
+// may have corrected it first). A synth renumbering re-keys the lead's
+// announcement sequences, like the rest of the id-keyed state.
 const cursorLead = createCursorLead({
-    draw: (id, cursor, w, h) => {
+    draw: (id, cursor, w, h, patternStep) => {
+        if (patternStep !== null) markPlayPatternStep(id, patternStep);
+        if (cursor === null) return;
         const grid = synthCursorGrid.get(id);
         if (synthCursors.get(id) === cursor && grid && grid.w === w && grid.h === h) return;
         drawSynthPixel(id, cursor, false, w, h);
     },
+});
+appEvents.on('synth-ids-renumbered', ({ order }) => {
+    cursorLead.rekey(order);
+    mirror.pushRenumber(order);
 });
 cursorLead.clock.start();
 

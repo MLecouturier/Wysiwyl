@@ -82,7 +82,7 @@ Un fichier JSONC — du JSON avec commentaires `//` et `/* */` (ouvert via le bo
 - `default_synth` — gabarit appliqué aux nouveaux synthés.
 - `wheel_trackpad_threshold` — sensibilité de défilement des champs de valeur.
 - `pizzicato_gate_ms` — durée minimale de note en mode pizzicato.
-- `cursor_lead_ms` — avance du curseur de lecture et de l'affichage du temps du métronome sur le son, en ms (0 = désactivé).
+- `cursor_lead_ms` — avance du curseur de lecture, de l'affichage du temps du métronome et du pas de motif de lecture des synthés sur le son, en ms (0 = désactivé).
 - `undo_depth` — profondeur de l'historique d'annulation des zones/silences.
 
 ### Raccourcis clavier

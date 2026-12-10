@@ -82,7 +82,7 @@ A JSONC file — JSON with `//` and `/* */` comments (opened with the gear butto
 - `default_synth` — template applied to new synths.
 - `wheel_trackpad_threshold` — scroll sensitivity of the value fields.
 - `pizzicato_gate_ms` — minimum note duration in pizzicato mode.
-- `cursor_lead_ms` — how far ahead of the sound the playback cursor and the metronome tick display are drawn, in ms (0 = disabled).
+- `cursor_lead_ms` — how far ahead of the sound the playback cursor, the metronome beat display and the synth play-pattern step are drawn, in ms (0 = disabled).
 - `undo_depth` — depth of the zone/silence undo history.
 
 ### Keyboard Shortcuts

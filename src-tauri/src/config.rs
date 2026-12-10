@@ -161,8 +161,9 @@ const CONFIG_TEMPLATE: &str = r##"// Wysiwyl — global configuration
   // Minimum note duration in pizzicato mode, in ms (0-1000).
   "pizzicato_gate_ms": 0,
 
-  // How far ahead of the sound the playback cursor is drawn, in ms
-  // (0-500; 0 = the cursor follows the played pixel exactly).
+  // How far ahead of the sound the playback cursor, the metronome beat
+  // display and the synth play-pattern step are drawn, in ms
+  // (0-500; 0 = they follow the sound exactly).
   "cursor_lead_ms": 0,
 
   // Depth of the zone/silence undo history (1-500).
@@ -372,12 +373,13 @@ pub struct AppConfig {
     /// Note Off is immediate and the instrument's release shapes the tail).
     /// Hand-edited values are clamped to 0–1000 on load.
     pub pizzicato_gate_ms: u32,
-    /// How far ahead of the sound the playback cursor is drawn, in ms (the
-    /// lead of the `synth-pixel-upcoming` announcements). 0 restores the
-    /// historical behavior (the cursor follows the played pixel exactly).
+    /// How far ahead of the sound the playback cursor, the metronome beat
+    /// display and the synth play-pattern step are drawn, in ms (the lead of
+    /// the `synth-pixel-upcoming` / `metronome-upcoming` announcements). 0
+    /// restores the historical behavior (they follow the sound exactly).
     /// Hand-edited values are clamped to 0–500 on load; the frontend further
-    /// caps the lead at 90 % of the current step so it never anticipates
-    /// more than one pixel.
+    /// caps the lead at 90 % of the current step so it never anticipates more
+    /// than one step.
     pub cursor_lead_ms: u32,
     /// Depth of the undo/redo history for zone and silence edits (number
     /// of steps kept). Hand-edited values are clamped to 1–500 on load.

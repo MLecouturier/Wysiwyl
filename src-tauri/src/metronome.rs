@@ -66,16 +66,19 @@ pub struct VoiceTick {
     pub muted: bool,
 }
 
-/// Payload of `synth-pixel-upcoming`: announces the pixel the next step will
-/// play, with the absolute instant it is due. Emitted at step N for step N+1,
-/// it lets the frontend draw its cursor slightly ahead of the sound. The
-/// `synth-pixel-tick` that follows remains authoritative: it corrects the
-/// display if the announced pixel differs from the played one (live zone
-/// edits, a sequence change, a lost announcement).
+/// Payload of `synth-pixel-upcoming`: announces the next step, with the
+/// absolute instant it is due. Emitted at step N for step N+1 on every step
+/// (rests included), it lets the frontend draw the cursor and the card's
+/// play-pattern halo slightly ahead of the sound. The `synth-pixel-tick` that
+/// follows remains authoritative: it corrects the display if the announced
+/// state differs from the played one (live zone edits, a sequence change, a
+/// lost announcement).
 #[derive(Serialize, Clone)]
 pub struct PixelUpcoming {
     pub id: u32,
-    pub cursor: usize,
+    /// Pixel the next step displays, drawn ahead of the sound. `None` when the
+    /// next step is a rest: the cursor then stays on its current pixel.
+    pub cursor: Option<usize>,
     pub w: usize,
     pub h: usize,
     /// Absolute due instant of the announced step, epoch ms (f64), derived
@@ -86,6 +89,9 @@ pub struct PixelUpcoming {
     pub step_ms: f64,
     /// Monotonic per-synth counter (loss / reordering detection).
     pub seq: u64,
+    /// Play-pattern step the next step reaches, when the pattern is enabled:
+    /// the card moves its step halo with the same lead as the cursor.
+    pub pattern_step: Option<usize>,
 }
 
 /// Payload of `synth-play-pattern-step`: the pattern step reached on a rest
@@ -1043,6 +1049,24 @@ fn next_pattern_step_plays(synth: &Synth) -> bool {
     pattern.plays(synth.playback.pattern_step % pattern.step_count())
 }
 
+/// Fields of a `synth-pixel-upcoming` announcement that depend on the synth
+/// state: the pixel the next step displays (only when that step plays — a
+/// rest leaves the cursor on its pixel) and the play-pattern step it reaches
+/// (only when the pattern is enabled; the gate already advanced the index, so
+/// it points at the next step). Pure, shared with the tests.
+fn upcoming_targets(synth: &Synth, sequence: &[usize]) -> (Option<usize>, Option<usize>) {
+    let pattern = &synth.config.play_pattern;
+    let pattern_step = pattern
+        .enabled
+        .then(|| synth.playback.pattern_step % pattern.step_count());
+    let cursor = if sequence.is_empty() || !next_pattern_step_plays(synth) {
+        None
+    } else {
+        Some(sequence[synth.playback.cursor % sequence.len()])
+    };
+    (cursor, pattern_step)
+}
+
 /// The playhead after a played step, following the current travel direction:
 /// back-and-forth reverses it at the sequence bounds, loop wraps around (in
 /// the travel direction), and a one-shot sequence raises `end_pending` so
@@ -1221,8 +1245,9 @@ fn step_synth_once(
                 },
             );
         }
-        // Keep the visual cursor lead alive across rests: at the last rest
-        // before a played step, announce the pixel that step will play.
+        // Keep the visual lead alive across rests: the next step is announced
+        // (its play-pattern halo moves ahead of the sound), while the cursor
+        // only moves when that step plays a pixel.
         announce_next_pixel(app, synth, None, timing, width, height);
         return StepOutcome::default();
     }
@@ -1444,13 +1469,12 @@ fn step_synth_once(
     synth.playback.cursor = advance.next;
     synth.playback.end_pending = advance.end_pending;
 
-    // Announce the next played pixel (a prediction) so the frontend can draw
-    // its cursor slightly ahead of the sound. Purely additive: the MIDI path
-    // and the `synth-pixel-tick` above are untouched, and the authoritative
-    // tick still corrects the display if the sequence changed in the
-    // meantime. Nothing is announced when the next step is a rest (see
-    // `announce_next_pixel`), at the end of a one-shot sequence, or when
-    // there is no planned instant (manual step).
+    // Announce the next step (a prediction) so the frontend can draw its
+    // cursor and the play-pattern halo slightly ahead of the sound. Purely
+    // additive: the MIDI path and the `synth-pixel-tick` above are untouched,
+    // and the authoritative tick still corrects the display if the sequence
+    // changed in the meantime. Nothing is announced at the end of a one-shot
+    // sequence or when there is no planned instant (manual step).
     announce_next_pixel(app, synth, note_length, timing, width, height);
 
     StepOutcome {
@@ -2458,11 +2482,12 @@ fn next_step_announcement(
     Some((due_at_ms, step.as_secs_f64() * 1000.0))
 }
 
-/// Announces the next played pixel through `synth-pixel-upcoming`, a little
-/// before its due instant, so the frontend can lead its cursor by the
-/// configured visual offset — the same lead as a synth without a play
-/// pattern. Skipped when the next pattern step is a rest: the cursor then
-/// stays on the last played pixel instead of jumping ahead during the rest.
+/// Announces the next step through `synth-pixel-upcoming`, a little before its
+/// due instant, so the frontend can lead its cursor and the card's play-pattern
+/// halo by the configured visual offset. Emitted on every step, rests included:
+/// `cursor` is only set when the next step plays a pixel (during a rest the
+/// cursor stays on its pixel), while `pattern_step` follows every step of the
+/// pattern.
 fn announce_next_pixel(
     app: &AppHandle,
     synth: &mut Synth,
@@ -2474,9 +2499,6 @@ fn announce_next_pixel(
     let Some(timing) = timing else {
         return;
     };
-    if !next_pattern_step_plays(synth) {
-        return;
-    }
     // The caller adjusts the accumulator right after a played step (note
     // lengths rewind it): predict from the effective post-step value. On a
     // rest nothing changes it.
@@ -2502,11 +2524,10 @@ fn announce_next_pixel(
         .as_ref()
         .expect("just built")
         .sequence;
-    let seq_len = sequence.len();
-    if seq_len == 0 {
+    if sequence.is_empty() {
         return;
     }
-    let cursor = sequence[synth.playback.cursor % seq_len];
+    let (cursor, pattern_step) = upcoming_targets(synth, sequence);
     synth.playback.upcoming_seq = synth.playback.upcoming_seq.wrapping_add(1);
     let _ = app.emit(
         "synth-pixel-upcoming",
@@ -2518,6 +2539,7 @@ fn announce_next_pixel(
             due_at_ms,
             step_ms,
             seq: synth.playback.upcoming_seq,
+            pattern_step,
         },
     );
 }
@@ -4956,6 +4978,32 @@ mod timing_tests {
         // A disabled pattern always plays
         synth.config.play_pattern.enabled = false;
         assert!(next_pattern_step_plays(&synth));
+    }
+
+    #[test]
+    fn upcoming_targets_lead_the_next_pixel_and_pattern_step() {
+        // Pattern disabled: the next step always plays, there is no halo
+        let mut synth = Synth::new(1);
+        let sequence = [4usize, 9];
+        assert_eq!(upcoming_targets(&synth, &sequence), (Some(4), None));
+
+        // The announcement cursor is a pixel index, not a sequence index
+        synth.playback.cursor = 1;
+        assert_eq!(upcoming_targets(&synth, &sequence), (Some(9), None));
+        synth.playback.cursor = 0;
+
+        // Pattern enabled, the next step is a rest: the halo is announced,
+        // the cursor must stay on its pixel (no early jump to the next play)
+        synth.config.play_pattern = play_pattern(&[true, false]);
+        synth.playback.pattern_step = 1;
+        assert_eq!(upcoming_targets(&synth, &sequence), (None, Some(1)));
+
+        // Last rest before a played step: the cursor is announced too
+        synth.playback.pattern_step = 0;
+        assert_eq!(upcoming_targets(&synth, &sequence), (Some(4), Some(0)));
+
+        // Empty sequence: nothing to draw (the synth is stopping)
+        assert_eq!(upcoming_targets(&synth, &[]), (None, Some(0)));
     }
 
     #[test]

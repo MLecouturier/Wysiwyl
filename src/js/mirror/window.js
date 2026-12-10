@@ -298,6 +298,16 @@ export function createMirror({
         emit('mirror:cursors', { cursors });
     }
 
+    // Synth id renumbering: the mirror's own lead keeps a per-synth
+    // announcement sequence (see synth/cursor-lead.js), so it must follow the
+    // backend ids like the main window's map does. Relayed with the order the
+    // main window just applied; an empty order resets the map (a session or
+    // document load restarts every backend counter).
+    function pushRenumber(order) {
+        if (!isOpen()) return;
+        emit('mirror:renumbered', { order });
+    }
+
     // Original snapshot: JPEG downscale of the original image, rebuilt only
     // when the original changed (reference comparison, see lastOriginalPng)
     // — adjustment repaints reuse the last snapshot verbatim.
@@ -610,6 +620,7 @@ export function createMirror({
         destroy,
         updateButtonStates,
         pushCursors,
+        pushRenumber,
         pushZones,
         pushImage,
         pushEffect,
