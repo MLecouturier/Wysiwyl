@@ -242,7 +242,7 @@ $synth-title-width: 16rem;
     justify-content: center;
     flex-grow: 1;
     flex-wrap: wrap;
-    gap: .375rem;
+    gap: .25rem;
     min-height: 1.25rem;
 }
 
@@ -347,18 +347,18 @@ $synth-title-width: 16rem;
 .synth-accent-steps {
     display: flex;
     flex: 1 1 auto;
-    gap: 3px;
+    gap: .25rem;
     min-width: 0;
 }
 
 .accent-step {
     display: inline-flex;
-    flex: 1 1 0;
+    flex: 0 1 auto;
     min-width: 1rem;
-    height: 1.25rem;
+    height: 1rem;
     padding: 0;
     border: 1px solid $color-border;
-    border-radius: 2px;
+    border-radius: .25rem;
     background-color: transparent;
     cursor: pointer;
     transition: background-color $transition-fast, border-color $transition-fast;
@@ -473,8 +473,8 @@ $synth-title-width: 16rem;
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 1.75rem;
-    height: 1.75rem;
+    min-width: 1.625rem;
+    height: 1.625rem;
     padding: 0 .25rem;
     border: none;
     border-left: 1px solid $color-border;
@@ -649,7 +649,10 @@ $synth-title-width: 16rem;
 .synth-note-legato.inactive { opacity: .45; }
 
 // The five note-length buttons, mirrored when the mapping is reversed
-.synth-note-lengths { display: flex; }
+.synth-note-lengths { 
+    display: flex; 
+    gap: .25rem;
+}
 .synth-note-length-section.reversed .synth-note-lengths { flex-direction: row-reverse; }
 
 // --------------------------------------------------------------------------
