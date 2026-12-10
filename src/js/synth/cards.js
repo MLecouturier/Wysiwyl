@@ -6,7 +6,7 @@
 import { t, applyTranslations } from '../core/i18n.js';
 import { getTemplate } from '../core/templates.js';
 import { NOTE_NAMES, playAllStatus, mutedVolume, parseTempoRatio, tempoRatioOption, midiNoteName } from '../core/utils.js';
-import { rectZone, zoneCellSet, rebuildZones } from '../core/geometry.js';
+import { rectZone, zoneCellSet, rebuildZones, zonesPixelCount } from '../core/geometry.js';
 import { viewer } from '../core/state.js';
 import {
     synthNames, synthDisplayNumbers, synthColors, synthHighlights,
@@ -1670,15 +1670,19 @@ export function toggleSynthMute(id) {
 // on the next shared beat boundary. The resulting state — playing or armed —
 // is pushed by the backend's `synth-state` event; on failure every synth is
 // stopped again and the metronome released when nothing else plays.
+// Synths with no selected pixel are dropped first: there is nothing to read,
+// so they must not arm (nor start the metronome) — the backend refuses them
+// too, this keeps the UI from blinking and locking their controls meanwhile.
 export async function startSynthsPlayback(ids) {
-    if (ids.length === 0) return;
+    const startable = ids.filter(id => zonesPixelCount(synthHighlights.get(id)?.zones ?? []) > 0);
+    if (startable.length === 0) return;
     cancelTransientTools(); // a running transport must not keep a tool armed
     try {
-        for (const id of ids) await invoke('start_synth', { id });
+        for (const id of startable) await invoke('start_synth', { id });
         await hooks.ensureMetronomeStarted();
     } catch (err) {
         console.error('Error while starting the synths:', err);
-        for (const id of ids) await invoke('stop_synth', { id }).catch(() => {});
+        for (const id of startable) await invoke('stop_synth', { id }).catch(() => {});
         await hooks.stopMetronomeIfIdle();
     }
 }

@@ -224,6 +224,13 @@ pub fn reset_synth_cursor(
     }
 }
 
+/// Whether a synth has anything to read. Normalized zones never carry empty
+/// runs, so a zone list with no run means no selected pixel at all. A synth
+/// in that state cannot be started: there is no first pixel to play.
+fn has_playable_zones(synth: &Synth) -> bool {
+    synth.zones.iter().any(|zone| !zone.runs.is_empty())
+}
+
 /// Arms a synthesizer for its launch gate, honoring the global launch
 /// quantization: `Off` starts immediately (on the metronome's next wake),
 /// `Beat`/`Bar` arm it until the next beat / downbeat. The first pixel is
@@ -251,7 +258,8 @@ fn arm_synth_playback(synth: &mut Synth, mode: LaunchQuantize) -> SynthPlaybackS
 /// the same metronome wake).
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SceneLaunchPlan {
-    /// Stopped selected synths to arm.
+    /// Stopped selected synths to arm (a selected synth with no selected
+    /// pixel is left out: it has nothing to read, so it never arms).
     started: Vec<u32>,
     /// Unselected synths to stop immediately (armed ones, or every playing
     /// one when the quantization is Off).
@@ -278,7 +286,13 @@ fn scene_launch_plan(
     let mut plan = SceneLaunchPlan::default();
     for synth in ordered {
         if selected.contains(&synth.id) {
-            if !synth.playback.start_pending && !synth.playback.playing && !synth.playback.armed {
+            // A selected synth with nothing to read cannot be armed: it would
+            // stop on the launch gate's first step anyway.
+            if !synth.playback.start_pending
+                && !synth.playback.playing
+                && !synth.playback.armed
+                && has_playable_zones(synth)
+            {
                 plan.started.push(synth.id);
             }
         } else if synth.playback.start_pending {
@@ -360,6 +374,10 @@ pub struct SceneStopResult {
 /// (see `should_launch`). Either way the first pixel is played by the launch
 /// gate, not here. The resulting state is pushed to the UI through
 /// `synth-state` (armed = blinking play button).
+///
+/// A synth with no selected pixel has no first pixel to play: it is not
+/// armed at all (silent no-op, no event), instead of blinking until the
+/// launch gate stops it on its first step.
 #[tauri::command]
 pub fn start_synth(
     id: u32,
@@ -371,6 +389,7 @@ pub fn start_synth(
     let mode = metronome.launch_quantize();
     let mut synths = state.synths.lock_safe();
     match synths.get_mut(&id) {
+        Some(synth) if !has_playable_zones(synth) => Ok(()),
         Some(synth) => {
             let playback_state = arm_synth_playback(synth, mode);
             // Reassert the channel volume so the instrument matches the
@@ -1565,9 +1584,33 @@ mod tests {
         synth
     }
 
+    /// A stopped synth with one selected pixel: the only kind that can start.
+    fn startable_synth(id: u32) -> Synth {
+        let mut synth = Synth::new(id);
+        synth.zones = vec![Zone::from_rect(0, 0, 0, 1, 1)];
+        synth
+    }
+
+    #[test]
+    fn has_playable_zones_needs_at_least_one_selected_pixel() {
+        // No zone at all
+        assert!(!has_playable_zones(&Synth::new(1)));
+        // Zones made only of empty runs (as an emptied selection can be)
+        let mut synth = Synth::new(1);
+        synth.zones = vec![Zone {
+            order: 0,
+            runs: Vec::new(),
+        }];
+        assert!(!has_playable_zones(&synth));
+        // One selected pixel is enough
+        synth.zones = vec![Zone::from_rect(0, 3, 2, 1, 1)];
+        assert!(has_playable_zones(&synth));
+    }
+
     #[test]
     fn scene_launch_plan_arms_selected_and_quantizes_unselected_stops() {
         let mut synths = state_with_ids(&[1, 2, 3, 4]);
+        synths.insert(1, startable_synth(1)); // selected, stopped
         synths.insert(2, playing_synth(2)); // selected and already playing
         synths.insert(3, playing_synth(3)); // unselected, playing
         synths.insert(4, armed_synth(4)); // unselected, not playing yet
@@ -1587,12 +1630,27 @@ mod tests {
     #[test]
     fn scene_launch_plan_off_stops_unselected_immediately() {
         let mut synths = state_with_ids(&[1, 2, 3]);
+        synths.insert(1, startable_synth(1));
         synths.insert(2, playing_synth(2));
         synths.insert(3, playing_synth(3));
 
         let plan = scene_launch_plan(&synths, &[1], LaunchQuantize::Off);
         assert_eq!(plan.started, vec![1]);
         assert_eq!(plan.stopped, vec![2, 3]);
+        assert!(plan.stop_pending.is_empty());
+    }
+
+    #[test]
+    fn scene_launch_plan_skips_selected_synths_without_zones() {
+        // Selected but nothing to read: not armed, like a lone start_synth.
+        // A selected playing synth is left untouched even with empty zones
+        // (its own playback stops it when the cache runs dry).
+        let mut synths = state_with_ids(&[1, 2, 3]);
+        synths.insert(2, playing_synth(2));
+
+        let plan = scene_launch_plan(&synths, &[1, 2, 3], LaunchQuantize::Beat);
+        assert!(plan.started.is_empty());
+        assert!(plan.stopped.is_empty());
         assert!(plan.stop_pending.is_empty());
     }
 
