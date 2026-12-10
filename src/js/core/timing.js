@@ -36,6 +36,36 @@ export function formatDurationClock(totalSeconds) {
     return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
 }
 
+// Number of play-pattern steps that play nothing before `pixelCount` pixels
+// have been played. The backend restarts the pattern index on every start
+// (`arm_synth_playback`) and a rest consumes a step without moving the pixel
+// cursor (see `play_pattern_gate` in metronome.rs): the pass walks whole
+// cycles until the last pixel, plus the steps needed to reach the remaining
+// plays of the current cycle. Trailing rests are not counted — a one-shot
+// reading stops on its last played pixel.
+export function patternRestSteps(steps, pixelCount) {
+    if (!Array.isArray(steps) || steps.length === 0 || pixelCount <= 0) return 0;
+    const count = steps.length;
+    let perCycle = 0;
+    for (const plays of steps) if (plays) perCycle++;
+    // Defensive: the backend then plays the first step only, and the UI never
+    // lets a pattern lose its last checked step.
+    if (perCycle === 0) return 0;
+
+    let rests = Math.floor(pixelCount / perCycle) * (count - perCycle);
+    const partial = pixelCount % perCycle;
+    if (partial > 0) {
+        let plays = 0;
+        let walked = 0;
+        for (let i = 0; i < count && plays < partial; i++) {
+            walked++;
+            if (steps[i]) plays++;
+        }
+        rests += walked - partial;
+    }
+    return rests;
+}
+
 // Total duration, in metronome beats, of the pixels a synth will travel
 // over: for every selected pixel the brightness level picks a length among
 // the enabled ones (exact mirror of the backend's pick_note_length), then
@@ -43,11 +73,16 @@ export function formatDurationClock(totalSeconds) {
 // already ordered the way the brightness bands map onto it (the caller
 // applies the reversal). Muted pixels count too — a silence occupies the
 // duration of the note it would have played.
-export function zonesTotalBeats(zones, processedPixels, lengthsBeats, ratio) {
+//
+// `pattern` (the synth's play pattern) adds one step unit per rest: a rest
+// sounds nothing but still consumes one step of the synth's own tempo, so it
+// lengthens the pass exactly like a note of length 1.
+export function zonesTotalBeats(zones, processedPixels, lengthsBeats, ratio, pattern = null) {
     if (!processedPixels || zones.length === 0 || lengthsBeats.length === 0) return 0;
     const n = lengthsBeats.length;
     const { width: pw, rgba } = processedPixels;
     let total = 0;
+    let pixels = 0;
 
     for (const z of zones) {
         for (const r of z.runs) {
@@ -58,9 +93,11 @@ export function zonesTotalBeats(zones, processedPixels, lengthsBeats, ratio) {
                 const level = Math.round(luma / 255 * 127);
                 const idx = Math.min(Math.floor(level * n / 128), n - 1);
                 total += lengthsBeats[idx];
+                pixels++;
             }
         }
     }
+    if (pattern?.enabled) total += patternRestSteps(pattern.steps, pixels);
     return total / (ratio || 1);
 }
 

@@ -166,6 +166,11 @@ export function applyPlayPattern(el, pattern) {
     }
     renderPlayPattern(el);
     if (!on) clearPlayPatternStep(el.dataset.synthId);
+    // Each rest still occupies one step, so the pattern lengthens the reading
+    // of the zones: refresh the card's duration. Skipped while the card is
+    // still being built (not connected yet) — the creation path sets the
+    // label once the zones are known.
+    if (el.isConnected) updateZonesLabel(Number(el.dataset.synthId));
 }
 
 // Highlights the pattern step just played (the backend sends its index in

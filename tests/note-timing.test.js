@@ -8,6 +8,7 @@ import {
     TERNARY_FACTOR,
     noteLengthBeats,
     formatDurationClock,
+    patternRestSteps,
     zonesTotalBeats,
     freqToTicks,
     ticksToFreq,
@@ -83,6 +84,40 @@ test('zonesTotalBeats ignores out-of-bounds runs (torn edges)', () => {
     const zone = [{ order: 0, runs: [{ y: 0, x0: 0, x1: 5 }] }]; // runs past the 2px width
     // Only the two real pixels count
     assert.equal(zonesTotalBeats(zone, twoPixels(), [1], 1), 2);
+});
+
+test('patternRestSteps counts the rests before the last played pixel', () => {
+    // One play per 4-step cycle: reading 2 pixels walks 8 steps, 6 of them rests
+    assert.equal(patternRestSteps([true, false, false, false], 2), 6);
+    // Partial cycle: 3 pixels over [x x . .] = one full cycle (2 rests) then
+    // the first step of the next one (a play)
+    assert.equal(patternRestSteps([true, true, false, false], 3), 2);
+    // A leading rest counts: a single pixel with [. x] waits one step
+    assert.equal(patternRestSteps([false, true], 1), 1);
+    // A whole cycle ending on a rest: [x . x] plays 2 pixels in 3 steps
+    assert.equal(patternRestSteps([true, false, true], 2), 1);
+});
+
+test('patternRestSteps adds nothing when every step plays or nothing is read', () => {
+    assert.equal(patternRestSteps([true, true, true], 5), 0);
+    assert.equal(patternRestSteps([true, false], 0), 0);
+    // Defensive: no usable pattern at all
+    assert.equal(patternRestSteps([], 3), 0);
+    assert.equal(patternRestSteps([false, false], 3), 0);
+});
+
+test('zonesTotalBeats adds the pattern rests to the reading time', () => {
+    const pattern = { enabled: true, steps: [true, false], sections: 1 };
+    // Two pixels of one beat each, plus one rest per cycle: 4 beats
+    assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [1], 1, pattern), 4);
+    // Rests follow the tempo ratio exactly like the notes
+    assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [1], 2, pattern), 2);
+    // A disabled (or missing) pattern leaves the duration alone
+    assert.equal(
+        zonesTotalBeats(oneRowZone, twoPixels(), [1], 1, { enabled: false, steps: [true, false] }),
+        2
+    );
+    assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [1], 1), 2);
 });
 
 test('freqToTicks converts an LFO frequency to metronome beats', () => {

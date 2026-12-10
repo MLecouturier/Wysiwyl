@@ -411,7 +411,7 @@
     "synth.gridNoteInfo": "Mode survol : affiche la note que ce synthé jouerait pour le pixel survolé (gamme, tonique, tessiture, décalage de teinte). Un seul synthé à la fois ; off par Échap.",
     "synth.velocityRange": "Fenêtre de vélocité : la force de chaque note vient de la saturation du pixel, recalée entre les deux bornes.",
     "synth.velocityRelative": "Relatif : la saturation est recalée sur toute la plage min–max. Clamp : calculée sur 1–127 puis ramenée à la borne la plus proche.",
-    "synth.zonesBeatsInfo": "Durée totale de lecture de la sélection en temps du métronome : chaque pixel occupe sa longueur de note divisée par le ratio de tempo du synthé ; les pixels muets comptent.",
+    "synth.zonesBeatsInfo": "Durée totale de lecture de la sélection en temps du métronome : chaque pixel occupe sa longueur de note divisée par le ratio de tempo du synthé ; les pixels muets comptent, ainsi que chaque repos du motif de lecture (un pas chacun).",
     "synth.playPattern": "Filtre le synthé par son propre motif de lecture : seuls les pas cochés jouent un pixel, les pas décochés sont des silences qui laissent la tête sur le même pixel. Compté en pas du synthé (son ratio de tempo), pas en temps du métronome.",
     "synth.playPatternHint": "Une section fait N pas (N = numérateur de la signature) ; un motif contient au plus 16 pas. + ajoute une copie de la dernière section, − la retire ; le motif boucle sur toutes ses sections.",
     "synth.playPatternStep": "Coché : ce pas joue le pixel courant et avance la tête de lecture. Décoché : un silence, la tête reste sur le même pixel ; au moins un pas doit rester coché.",

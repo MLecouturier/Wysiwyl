@@ -411,7 +411,7 @@
     "synth.gridNoteInfo": "Hover mode: shows the note this synth would play for the hovered pixel, accounting for scale, tonic, range and hue shift. One synth at a time; off with Esc.",
     "synth.velocityRange": "Velocity window: each note's force comes from the pixel's saturation, rescaled between the two bounds.",
     "synth.velocityRelative": "Relative: saturation is rescaled onto the whole min–max range. Clamp: computed on 1–127 then brought to the nearest bound.",
-    "synth.zonesBeatsInfo": "Total reading duration of the selection in metronome beats: each pixel occupies its note length divided by the synth's tempo ratio; muted pixels count.",
+    "synth.zonesBeatsInfo": "Total reading duration of the selection in metronome beats: each pixel occupies its note length divided by the synth's tempo ratio; muted pixels count, and so does every rest of the play pattern (one step each).",
     "synth.playPattern": "Gates the synth by its own play pattern: only the checked steps play a pixel, the unchecked ones are rests that leave the playhead on the same pixel. Counted in the synth's own steps (its tempo ratio), not in metronome beats.",
     "synth.playPatternHint": "One section is N steps long (N = the time signature's numerator); a pattern holds at most 16 steps. Space adds a copy of the last section, − removes it; the pattern loops over all its sections.",
     "synth.playPatternStep": "Checked: this step plays the current pixel and advances the playhead. Unchecked: a rest, the playhead stays on the same pixel; at least one step must stay checked.",

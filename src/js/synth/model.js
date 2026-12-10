@@ -783,7 +783,7 @@ function synthZonesTotalBeats(id, el) {
     }
 
     const ratio = parseTempoRatio(el.querySelector('.synth-tempo').value);
-    return zonesTotalBeats(hi.zones, viewer.processedPixels, lengths, ratio);
+    return zonesTotalBeats(hi.zones, viewer.processedPixels, lengths, ratio, el._playPattern);
 }
 
 // "zones-val" shows the synth's selection summary, in the global display
