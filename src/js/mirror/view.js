@@ -84,6 +84,22 @@ function layoutIn(viewW, viewH, gw, gh) {
     );
 }
 
+// Display rect of BOTH stacked surfaces: the grid is the reference
+// geometry, exactly like the zones, the cursors and the effect masks (all
+// expressed in grid cells) and like the main viewer, which sizes both its
+// surfaces to the processed layout (see image/zoom.js). The surfaces must
+// therefore NOT be laid out on their own pixel dimensions: the grid render
+// is quantized (rows = round(origH * gridW / origW), see
+// image_processing.rs), so its aspect ratio differs slightly from the
+// original's — one layout per surface made the original overhang the grid
+// symmetrically, on either side (more as the grid gets coarser and as the
+// zoom magnifies the gap). The surface dimensions are only a fallback until
+// the grid dims are known: a fresh mirror receives the original snapshot
+// before the grid one.
+function displayLayout(viewW, viewH, surface) {
+    return layoutIn(viewW, viewH, gridW || surface.w, gridH || surface.h);
+}
+
 // The two stacked surfaces: a decoded <img> plus its display flags.
 // Which one feeds the top canvas (the other feeds the bottom <img>)
 // follows the layer order pushed by the main window.
@@ -216,9 +232,9 @@ function paintTrail(active) {
     });
 }
 
-// Top layer: the surface named by the layer order, drawn into its
-// contain-fit rect (crisp cells for the grid render, smooth for
-// photographic content) then composited against the effect's mask.
+// Top layer: the surface named by the layer order, drawn into the display
+// rect (crisp cells for the grid render, smooth for photographic content)
+// then composited against the effect's mask.
 function renderTop() {
     const w = topCanvas.width;
     const h = topCanvas.height;
@@ -228,7 +244,7 @@ function renderTop() {
     const top = surfaces[topLayer];
     if (!top || !w || !h) return;
 
-    const layout = layoutIn(w, h, top.w, top.h);
+    const layout = displayLayout(w, h, top);
     if (!layout) return;
 
     const mask = paintMask(w, h);
@@ -251,8 +267,8 @@ let drawnBottom = null;
 // Bottom layer: the other surface, drawn on its own canvas from the snapshot
 // the top layer already decoded — no second decode of the same PNG, and no
 // multi-megabyte data URL in the DOM (the plain <img> it replaces re-decoded
-// every LFO frame). The zoom-aware layout matches the top canvas, so the
-// masked holes reveal the right cells underneath.
+// every LFO frame). The layout is the shared display rect (see
+// displayLayout), so the masked holes reveal the right cells underneath.
 function renderBottom() {
     const w = bottomCanvas.width;
     const h = bottomCanvas.height;
@@ -270,18 +286,25 @@ function renderBottom() {
     }
 
     const z = zoomState;
+    // The grid dimensions belong to the key: a column-count change moves the
+    // shared display rect while the bottom surface (and the viewer) stays
+    // the same, so leaving them out would skip the repaint.
     if (drawnBottom
         && drawnBottom.surface === bottom
         && drawnBottom.w === w && drawnBottom.h === h
+        && drawnBottom.gridW === gridW && drawnBottom.gridH === gridH
         && drawnBottom.zoom === z.zoom
         && drawnBottom.cx === z.centerX && drawnBottom.cy === z.centerY) return;
 
-    const layout = layoutIn(w, h, bottom.w || gridW, bottom.h || gridH);
+    const layout = displayLayout(w, h, bottom);
     if (!layout) return; // 0×0 canvas: retried on the next resize
     bottomCtx.clearRect(0, 0, w, h);
     bottomCtx.imageSmoothingEnabled = bottom.lossy;
     bottomCtx.drawImage(bottom.img, layout.offsetX, layout.offsetY, layout.renderW, layout.renderH);
-    drawnBottom = { surface: bottom, w, h, zoom: z.zoom, cx: z.centerX, cy: z.centerY };
+    drawnBottom = {
+        surface: bottom, w, h, gridW, gridH,
+        zoom: z.zoom, cx: z.centerX, cy: z.centerY,
+    };
 }
 
 // The animation loop runs only while the active effect animates on its
