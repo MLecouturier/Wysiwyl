@@ -165,10 +165,11 @@ export function complementInRange(value, min, max) {
 }
 
 // Decodes the raw IPC format the backend uses for processed images: a
-// 12-byte header (width, height and snapshot length as little-endian u32)
-// followed by the flat RGBA bytes, then the optional ASCII data URL of the
-// projection snapshot the backend encoded for the mirror (downscaled PNG,
-// null when there is none). Pure, no DOM.
+// 12-byte header (width, height and a length field, all little-endian u32)
+// followed by the flat RGBA bytes. The length field is 0 for every image the
+// backend sends today (the projection pulls its own raw surface, see
+// image_processing::mirror_grid); it is kept in the envelope, and decoded when
+// present, so one decoder serves every image response. Pure, no DOM.
 
 export function decodePixelResponse(buf) {
     const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);

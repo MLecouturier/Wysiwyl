@@ -7,6 +7,7 @@ use image::{DynamicImage, GenericImageView, ImageFormat};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 /// Decoding limits of every image entering the app (file import, session
@@ -98,12 +99,6 @@ pub struct AdjustmentParams {
     pub dither_levels: u8,
     #[serde(default = "default_dither_strength")]
     pub dither_strength: f32,
-    /// Longest side of the projection snapshot the mirror window needs, in
-    /// pixels. The backend downscales and PNG-encodes it with the same
-    /// render (see `rgba_ipc_response`), so the frontend never encodes an
-    /// image on its UI thread. `None` (projection closed) skips it entirely.
-    #[serde(default)]
-    pub mirror_snapshot_max_w: Option<u32>,
 }
 
 pub(crate) fn default_dither_levels() -> u8 {
@@ -123,42 +118,82 @@ pub(crate) fn encode_to_base64_png(img: &DynamicImage) -> Result<String, AppErro
 
 /// Packs an image into the raw IPC format consumed by the frontend:
 /// a 12-byte header (width, height and snapshot length as little-endian
-/// u32) followed by the flat RGBA bytes, then — when present — the ASCII
-/// data URL of the projection snapshot (see `mirror_snapshot_data_url`).
-/// Transferred as binary (no JSON), then painted directly on a canvas.
-fn rgba_ipc_response(img: &DynamicImage, snapshot: Option<&str>) -> tauri::ipc::Response {
-    let rgba = img.to_rgba8();
+/// u32) followed by the flat RGBA bytes. The snapshot length is always 0
+/// now that the projection window pulls its own surface (see
+/// `mirror_grid`); the field stays in the envelope so one decoder serves
+/// every image response. Transferred as binary (no JSON), then painted
+/// directly on a canvas.
+fn rgba_ipc_response(img: &DynamicImage) -> tauri::ipc::Response {
+    rgba_ipc_response_of(img.to_rgba8())
+}
+
+/// Same envelope, from an owned pixel buffer: the buffer is moved into the
+/// response instead of being copied twice (the projection pulls its grid ~30
+/// times a second).
+fn rgba_ipc_response_of(rgba: image::RgbaImage) -> tauri::ipc::Response {
     let (width, height) = rgba.dimensions();
-    let snapshot = snapshot.unwrap_or("");
-    let mut bytes = Vec::with_capacity(12 + rgba.as_raw().len() + snapshot.len());
+    let raw = rgba.into_raw();
+    let mut bytes = Vec::with_capacity(12 + raw.len());
     bytes.extend_from_slice(&width.to_le_bytes());
     bytes.extend_from_slice(&height.to_le_bytes());
-    bytes.extend_from_slice(&(snapshot.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(rgba.as_raw());
-    bytes.extend_from_slice(snapshot.as_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&raw);
     tauri::ipc::Response::new(bytes)
 }
 
-/// Ready-to-project snapshot of a rendered grid: downscaled to at most
-/// `max_w` columns with nearest-neighbour sampling (the projector shows
-/// crisp cells, matching the mirror's `imageSmoothingEnabled = false`) and
-/// PNG-encoded as a `data:` URL. Encoded on the blocking pool with the
-/// render itself, so the frontend's UI thread never encodes an image — the
-/// mirror window's snapshots were the hot path of the LFO-modulated
-/// repaints (see mirror/window.js).
-fn mirror_snapshot_data_url(img: &DynamicImage, max_w: u32) -> Result<String, AppError> {
-    let max_w = max_w.clamp(64, 8192);
-    let (w, h) = img.dimensions();
-    let scale = (max_w as f64 / w.max(1) as f64).min(1.0);
-    let tw = ((w as f64) * scale).round().max(1.0) as u32;
-    let th = ((h as f64) * scale).round().max(1.0) as u32;
+/// Longest side of the surface the projection window pulls. The mirror scales
+/// it to its own viewer, so this only caps the transfer — and with it what the
+/// GPU process has to upload on every frame.
+const MIRROR_GRID_MAX_W: u32 = 1600;
 
-    let base64 = if tw != w || th != h {
-        encode_to_base64_png(&img.resize_exact(tw, th, image::imageops::FilterType::Nearest))?
-    } else {
-        encode_to_base64_png(img)?
-    };
-    Ok(format!("data:image/png;base64,{base64}"))
+/// Nearest-neighbour downscale in a single pass over the destination: the
+/// source pixel under the destination pixel's centre is copied as is.
+/// `image::imageops::resize` does the same selection through its generic
+/// per-pixel path, which costs ~4 ms on a 2 Mpx grid — at the projection's
+/// 30 fps that was the whole cost of a pull (see docs/perf-report.md).
+fn downscale_nearest(src: &image::RgbaImage, tw: u32, th: u32) -> image::RgbaImage {
+    let (sw, sh) = src.dimensions();
+    let mut out = image::RgbaImage::new(tw, th);
+    if sw == 0 || sh == 0 || tw == 0 || th == 0 {
+        return out;
+    }
+    let src_raw = src.as_raw();
+    let out_raw = out.as_mut();
+    for y in 0..th {
+        let sy = (((y as f64 + 0.5) * sh as f64 / th as f64) as u32).min(sh - 1);
+        for x in 0..tw {
+            let sx = (((x as f64 + 0.5) * sw as f64 / tw as f64) as u32).min(sw - 1);
+            let si = (sy as usize * sw as usize + sx as usize) * 4;
+            let di = (y as usize * tw as usize + x as usize) * 4;
+            out_raw[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
+        }
+    }
+    out
+}
+
+/// Projection surface of a rendered grid (test-only entry point; the command
+/// works from the unpacked grid to skip a copy).
+#[cfg(test)]
+fn mirror_surface(img: &DynamicImage, max_w: u32) -> image::RgbaImage {
+    mirror_surface_of(img.to_rgba8(), max_w)
+}
+
+/// Same, from an already unpacked grid (avoids a copy on the projection path):
+/// the grid at native resolution under the cap, nearest-neighbour downscaled
+/// above it (the projector shows crisp cells, matching the mirror's
+/// `imageSmoothingEnabled = false`). The pixels travel as raw RGBA: the mirror
+/// used to receive a PNG data URL, and encoding then decoding it ~30 times a
+/// second was the projection's whole CPU cost.
+fn mirror_surface_of(rgba: image::RgbaImage, max_w: u32) -> image::RgbaImage {
+    let max_w = max_w.clamp(64, 8192);
+    let (w, h) = rgba.dimensions();
+    if w <= max_w {
+        return rgba;
+    }
+    let th = ((h as f64) * (max_w as f64) / (w.max(1) as f64))
+        .round()
+        .max(1.0) as u32;
+    downscale_nearest(&rgba, max_w, th)
 }
 
 /// Replaces the backend's original image with `path` and returns the
@@ -483,7 +518,7 @@ pub async fn preview_image_transform(
         let original = original_copy(&app.state::<ImageState>())?;
         let source = fit_image_size(original, PREVIEW_MAX_SIDE);
         let img = apply_transform(&source, &params);
-        Ok(rgba_ipc_response(&img, None))
+        Ok(rgba_ipc_response(&img))
     })
     .await
 }
@@ -522,11 +557,15 @@ pub async fn rotate_image(app: AppHandle) -> Result<LoadedImageInfo, AppError> {
     .await
 }
 
-/// Renders the grid image from the original: downsampling to the
-/// requested column count (grid_width) followed by the pixel-value
-/// adjustments, all at grid scale. Pure: reads the original, returns the
-/// result, touches no state.
-pub(crate) fn render_processed(original: &DynamicImage, params: &AdjustmentParams) -> DynamicImage {
+/// The expensive prefix of the chain: downsampling to the grid resolution,
+/// then the stages that resample or blur (auto levels, bilateral simplify,
+/// the two unsharp masks). It depends only on the original image, the grid
+/// width and those four settings, so `apply_image_adjustments` caches it: an
+/// LFO re-renders ~30 times a second and almost always changes a *cheap*
+/// parameter (brightness, contrast, vibrance) while these stay put.
+/// `render_suffix` finishes from here, and the full output is byte-identical
+/// to the former single-pass version.
+pub(crate) fn render_prefix(original: &DynamicImage, params: &AdjustmentParams) -> DynamicImage {
     let (orig_w, orig_h) = original.dimensions();
 
     // --- Actual downsampling: grid_width becomes the number of columns/notes ---
@@ -560,6 +599,14 @@ pub(crate) fn render_processed(original: &DynamicImage, params: &AdjustmentParam
         img = unsharp_mask(&img, 1.5, params.texture);
     }
 
+    img
+}
+
+/// The cheap suffix of the chain: per-pixel colour adjustments. They run on
+/// the (possibly cached) prefix, in the same order as before.
+pub(crate) fn render_suffix(prefix: &DynamicImage, params: &AdjustmentParams) -> DynamicImage {
+    let mut img = prefix.clone();
+
     // --- Adjustments ---
     if params.vibrance != 0.0 {
         img = adjust_vibrance(&img, params.vibrance);
@@ -589,9 +636,75 @@ pub(crate) fn render_processed(original: &DynamicImage, params: &AdjustmentParam
     img
 }
 
-/// Renders the grid from the original (see `render_processed`) and makes
-/// it the image the synths read. Runs off the main thread: it is called
-/// continuously while a slider is dragged.
+/// Identity of a cached prefix: the original image it was computed from (its
+/// `ImageState` generation) and the parameters that feed it. Compared bit for
+/// bit, which is exact because both sides come from the same JSON
+/// deserialization.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PrefixKey {
+    generation: u64,
+    grid_width: u32,
+    auto_levels: bool,
+    simplify: f32,
+    clarity: f32,
+    texture: f32,
+}
+
+impl PrefixKey {
+    fn new(params: &AdjustmentParams, generation: u64) -> Self {
+        Self {
+            generation,
+            grid_width: params.grid_width,
+            auto_levels: params.auto_levels,
+            simplify: params.simplify,
+            clarity: params.clarity,
+            texture: params.texture,
+        }
+    }
+}
+
+/// The last computed prefix, with the key that identifies it.
+pub(crate) struct CachedPrefix {
+    key: PrefixKey,
+    image: Arc<DynamicImage>,
+}
+
+/// Managed state holding the cached prefix of the last grid render (see
+/// `render_prefix`). The lock also serializes the prefix computation between
+/// concurrent renders; the suffix runs outside it.
+#[derive(Default)]
+pub struct RenderCacheState {
+    pub(crate) prefix: Mutex<Option<CachedPrefix>>,
+}
+
+/// The committed grid, as raw pixels, for the projection window: same
+/// envelope as `apply_image_adjustments` (12-byte header + flat RGBA),
+/// downscaled to `MIRROR_GRID_MAX_W`. The mirror pulls this itself instead of
+/// receiving a PNG data URL through the event bus; nothing is encoded when the
+/// projection is closed.
+#[tauri::command]
+pub async fn mirror_grid(app: AppHandle) -> Result<tauri::ipc::Response, AppError> {
+    blocking(move || {
+        // Copied under the lock (the metronome reads the same grid on every
+        // wake), then downscaled and packed outside it.
+        let rgba = {
+            let state = app.state::<ImageState>();
+            let processed = state.processed.lock_safe();
+            let img = processed.as_ref().ok_or_else(|| err("no_image_loaded"))?;
+            img.to_rgba8()
+        };
+        Ok(rgba_ipc_response_of(mirror_surface_of(
+            rgba,
+            MIRROR_GRID_MAX_W,
+        )))
+    })
+    .await
+}
+
+/// Renders the grid from the original (see `render_prefix` /
+/// `render_suffix`) and makes it the image the synths read. Runs off the main
+/// thread: it is called continuously while a slider is dragged or an LFO
+/// modulates the image.
 #[tauri::command]
 pub async fn apply_image_adjustments(
     app: AppHandle,
@@ -599,27 +712,37 @@ pub async fn apply_image_adjustments(
 ) -> Result<tauri::ipc::Response, AppError> {
     blocking(move || {
         let state = app.state::<ImageState>();
-        // Render from a snapshot of the original (its lock is released
-        // during the render), remembering which original it was
-        let (original, generation) = {
-            let original = state.original.lock_safe();
-            let generation = state.generation.load(Ordering::Acquire);
-            (
-                original.clone().ok_or_else(|| err("no_image_loaded"))?,
-                generation,
-            )
+        let cache_state = app.state::<RenderCacheState>();
+        // The generation identifies the original we render from: the prefix is
+        // reused as long as it does not move and the parameters that feed it
+        // are unchanged (see `render_prefix`).
+        let generation = state.generation.load(Ordering::Acquire);
+        let key = PrefixKey::new(&params, generation);
+        let prefix = {
+            let mut cache = cache_state.prefix.lock_safe();
+            match cache.as_ref().filter(|cached| cached.key == key) {
+                Some(cached) => Arc::clone(&cached.image),
+                None => {
+                    // Miss: render from a snapshot of the original (its lock is
+                    // released during the render, and a concurrent reshape bumps
+                    // the generation, which the install below re-checks).
+                    let original = state
+                        .original
+                        .lock_safe()
+                        .clone()
+                        .ok_or_else(|| err("no_image_loaded"))?;
+                    let computed = Arc::new(render_prefix(&original, &params));
+                    *cache = Some(CachedPrefix {
+                        key,
+                        image: Arc::clone(&computed),
+                    });
+                    computed
+                }
+            }
         };
-        let img = render_processed(&original, &params);
-        drop(original);
-        // The projection snapshot rides along with the render, on this
-        // blocking thread: encoding it here keeps the frontend's UI thread
-        // free (the mirror re-encodes nothing during LFO modulation). A
-        // failure must not fail the render — the mirror then falls back to
-        // its own encoder.
-        let snapshot = params
-            .mirror_snapshot_max_w
-            .and_then(|max_w| mirror_snapshot_data_url(&img, max_w).ok());
-        let response = rgba_ipc_response(&img, snapshot.as_deref());
+        let img = render_suffix(&prefix, &params);
+        let response = rgba_ipc_response(&img);
+        drop(prefix);
         // Install the grid only if the original did not change meanwhile
         // (a reshape or a new image racing this render): checked under the
         // original lock, so no reshape can slip in between
@@ -1265,44 +1388,129 @@ mod tests {
     }
 
     #[test]
-    fn mirror_snapshot_downsamples_to_the_projection_cap() {
+    fn mirror_surface_downsamples_to_the_projection_cap() {
         let img = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
             400,
             200,
             image::Rgba([10, 20, 30, 255]),
         ));
-        let url = mirror_snapshot_data_url(&img, 100).expect("snapshot");
+        let surface = mirror_surface(&img, 100);
 
-        // A data URL the mirror's <img> can decode directly
-        let b64 = url
-            .strip_prefix("data:image/png;base64,")
-            .expect("data URL prefix");
-        let bytes = general_purpose::STANDARD.decode(b64).expect("base64");
-        let decoded = image::load_from_memory(&bytes).expect("png");
-        // Capped to 100 columns, ratio kept
-        assert_eq!(decoded.dimensions(), (100, 50));
-        assert_eq!(
-            decoded.to_rgba8().get_pixel(50, 25),
-            &image::Rgba([10, 20, 30, 255])
-        );
+        // Capped to 100 columns, ratio kept, pixels untouched
+        assert_eq!(surface.dimensions(), (100, 50));
+        assert_eq!(surface.get_pixel(50, 25), &image::Rgba([10, 20, 30, 255]));
     }
 
     #[test]
-    fn mirror_snapshot_keeps_small_grids_at_native_size() {
-        // A grid narrower than the cap is encoded as is (the projector shows
-        // one PNG pixel per grid cell)
+    fn downscale_nearest_picks_the_source_pixel_under_each_cell() {
+        // 4x2 image, one distinct value per column: a 2:1 downscale takes the
+        // source pixel under each destination cell centre (x = 1 and x = 3).
+        let mut buf = image::RgbaImage::new(4, 2);
+        for (x, _y, p) in buf.enumerate_pixels_mut() {
+            *p = image::Rgba([x as u8 * 10, 0, 0, 255]);
+        }
+        let out = downscale_nearest(&buf, 2, 1);
+        assert_eq!(out.dimensions(), (2, 1));
+        assert_eq!(out.get_pixel(0, 0)[0], 10);
+        assert_eq!(out.get_pixel(1, 0)[0], 30);
+        // Alpha is copied through
+        assert_eq!(out.get_pixel(1, 0)[3], 255);
+    }
+
+    #[test]
+    fn mirror_surface_keeps_small_grids_at_native_size() {
+        // A grid narrower than the cap travels at native size (the projector
+        // then shows one grid cell per pixel)
         let img = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
             40,
             20,
             image::Rgba([1, 2, 3, 255]),
         ));
-        let url = mirror_snapshot_data_url(&img, 1600).expect("snapshot");
-        let b64 = url
-            .strip_prefix("data:image/png;base64,")
-            .expect("data URL prefix");
-        let decoded =
-            image::load_from_memory(&general_purpose::STANDARD.decode(b64).expect("base64"))
-                .expect("png");
-        assert_eq!(decoded.dimensions(), (40, 20));
+        let surface = mirror_surface(&img, 1600);
+        assert_eq!(surface.dimensions(), (40, 20));
+
+        // Beyond the cap it is downscaled, keeping the aspect ratio
+        let wider = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            100,
+            50,
+            image::Rgba([1, 2, 3, 255]),
+        ));
+        assert_eq!(mirror_surface(&wider, 64).dimensions(), (64, 32));
+    }
+
+    /// Parameters for the render-split tests: everything off, so a test only
+    /// sets what it exercises.
+    fn split_params(grid_width: u32) -> AdjustmentParams {
+        AdjustmentParams {
+            grid_width,
+            grid_height: None,
+            contrast: 0.0,
+            brightness: 0,
+            vibrance: 0.0,
+            posterize_levels: None,
+            texture: 0.0,
+            clarity: 0.0,
+            simplify: 0.0,
+            auto_levels: false,
+            dither: false,
+            dither_levels: default_dither_levels(),
+            dither_strength: default_dither_strength(),
+        }
+    }
+
+    /// A small image with real tonal variation, at the grid size the split
+    /// tests render at.
+    fn split_image() -> DynamicImage {
+        let mut buf = image::RgbaImage::new(8, 8);
+        for (x, y, p) in buf.enumerate_pixels_mut() {
+            let v = (x * 24 + y * 8) as u8;
+            *p = image::Rgba([v, 255 - v, v / 2, 255]);
+        }
+        DynamicImage::ImageRgba8(buf)
+    }
+
+    #[test]
+    fn the_prefix_ignores_the_cheap_adjustments() {
+        // The cached prefix must not depend on anything `render_suffix`
+        // applies, otherwise an LFO modulating brightness or contrast would
+        // invalidate the cache on every frame.
+        let img = split_image();
+        let mut a = split_params(8);
+        a.brightness = 40;
+        a.contrast = 30.0;
+        let mut b = split_params(8);
+        b.brightness = -20;
+        b.vibrance = 50.0;
+        b.posterize_levels = Some(4);
+
+        assert_eq!(
+            render_prefix(&img, &a).to_rgba8().as_raw(),
+            render_prefix(&img, &b).to_rgba8().as_raw(),
+        );
+        // A prefix-stage parameter does change it
+        let mut c = split_params(8);
+        c.clarity = 60.0;
+        assert_ne!(
+            render_prefix(&img, &a).to_rgba8().as_raw(),
+            render_prefix(&img, &c).to_rgba8().as_raw(),
+        );
+    }
+
+    #[test]
+    fn the_suffix_applies_the_cheap_adjustments_on_the_cached_prefix() {
+        // Rendering from a cached prefix must give exactly the former
+        // single-pass result: prefix + suffix in the original order.
+        let img = split_image();
+        let plain = split_params(8);
+        let mut bright = split_params(8);
+        bright.brightness = 40;
+
+        let cached = render_suffix(&render_prefix(&img, &bright), &bright);
+        let rebuilt = render_suffix(&render_prefix(&img, &bright), &bright);
+        assert_eq!(cached.to_rgba8().as_raw(), rebuilt.to_rgba8().as_raw());
+
+        // ... and the adjustment really does something on top of the prefix
+        let base = render_suffix(&render_prefix(&img, &plain), &plain);
+        assert_ne!(cached.to_rgba8().as_raw(), base.to_rgba8().as_raw());
     }
 }

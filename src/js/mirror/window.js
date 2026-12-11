@@ -94,14 +94,6 @@ export function createMirror({
     let lastZoomJson = null;
     let lastLayersTop = null;
 
-    // Fallback snapshot encoder, only used when the backend did not ship a
-    // snapshot with the render (a render issued before the projection
-    // opened): the grid pixels are painted into `gridCanvas`, then
-    // downscaled into `scaledCanvas`. Both are reused across pushes — one
-    // canvas allocation per LFO frame would churn GPU memory for nothing.
-    const gridCanvas = document.createElement('canvas');
-    const scaledCanvas = document.createElement('canvas');
-
     // Identity of the last original pushed to the mirror: the base64
     // PNG is replaced wholesale on every load/reshape, so a reference
     // comparison reliably skips the decode + re-encode while it is
@@ -109,11 +101,11 @@ export function createMirror({
     let lastOriginalPng = null;
     let lastOriginalSnapshot = null;
 
-    // Same reference dedup for the processed pixels: repaints that do
-    // not re-render the grid (transform preview drags, layer toggles)
-    // skip the PNG re-encode entirely.
+    // Same reference dedup for the processed grid: repaints that do not
+    // re-render the grid (transform preview drags, layer toggles) send no
+    // signal at all, so the mirror does not even pull the pixels.
     let lastProcessedPixels = null;
-    let lastProcessedSnapshot = null;
+    let lastProcessedSignal = null;
 
     // Snapshots actually sent to the mirror: a cached snapshot (unchanged
     // original or grid) is not re-emitted — repaints that do not touch
@@ -351,57 +343,21 @@ export function createMirror({
         return lastOriginalSnapshot;
     }
 
-    // Fallback encoder: the backend normally ships the ready-to-project data
-    // URL with the render (see processedSnapshot), so this only runs for a
-    // render issued before the projection opened. Nearest-neighbour downscale
-    // and PNG, exactly like the backend's own snapshot.
-    function encodeProcessedSnapshot(pixels) {
-        if (gridCanvas.width !== pixels.width) gridCanvas.width = pixels.width;
-        if (gridCanvas.height !== pixels.height) gridCanvas.height = pixels.height;
-        gridCanvas.getContext('2d').putImageData(
-            new ImageData(pixels.rgba, pixels.width, pixels.height), 0, 0);
-
-        const scale = Math.min(1, MIRROR_SNAPSHOT_MAX_W / pixels.width);
-        const cw = Math.max(1, Math.round(pixels.width * scale));
-        const ch = Math.max(1, Math.round(pixels.height * scale));
-        let source = gridCanvas;
-        if (cw !== pixels.width || ch !== pixels.height) {
-            if (scaledCanvas.width !== cw) scaledCanvas.width = cw;
-            if (scaledCanvas.height !== ch) scaledCanvas.height = ch;
-            const ctx = scaledCanvas.getContext('2d');
-            ctx.clearRect(0, 0, cw, ch);
-            ctx.imageSmoothingEnabled = false; // grid cells stay crisp blocks
-            ctx.drawImage(gridCanvas, 0, 0, cw, ch);
-            source = scaledCanvas;
-        }
-        return {
-            src: source.toDataURL('image/png'),
-            lossy: false, // grid render: the mirror displays it pixelated
-            w: cw,
-            h: ch,
-        };
-    }
-
-    // Processed snapshot: the committed grid render (the transform preview is
+    // Processed surface: the committed grid render (the transform preview is
     // deliberately ignored — the mirror keeps showing the committed image
-    // until the reshape is applied). The backend encodes the projection PNG
-    // with that very render, so the hot path stores the data URL untouched;
-    // deduplicated by pixel-buffer reference, every render replacing it
+    // until the reshape is applied). The mirror pulls the pixels from the
+    // backend itself (see mirror/view.js): this push only tells it *that* the
+    // grid changed, so the hot path carries two integers instead of a PNG data
+    // URL. Deduplicated by pixel-buffer reference, every render replacing it
     // wholesale.
-    function processedSnapshot(state) {
+    function processedSignal(state) {
         const pixels = state.processedPixels;
         if (!pixels) return null;
         if (pixels !== lastProcessedPixels) {
             lastProcessedPixels = pixels;
-            lastProcessedSnapshot = {
-                ...(state.processedSnapshot
-                    ? { src: state.processedSnapshot, lossy: false, w: pixels.width, h: pixels.height }
-                    : encodeProcessedSnapshot(pixels)),
-                gridW: state.gridW,
-                gridH: state.gridH,
-            };
+            lastProcessedSignal = { gridW: state.gridW, gridH: state.gridH };
         }
-        return lastProcessedSnapshot;
+        return lastProcessedSignal;
     }
 
     // Layer order in the mirror: the "Show original" toggle alternates
@@ -419,8 +375,10 @@ export function createMirror({
         emit('mirror:layers', { top });
     }
 
-    // Pushes both surfaces to the mirror. Throttled: adjustment repaints
-    // call this at high frequency, ~30 fps is plenty for the projection.
+    // Pushes the projection state to the mirror: the original snapshot (when
+    // it changed), the signal that the grid changed, and the layer order.
+    // Throttled: adjustment repaints call this at high frequency, ~30 fps is
+    // plenty for the projection.
     async function pushImage() {
         if (!isOpen()) return;
         const now = performance.now();
@@ -441,10 +399,13 @@ export function createMirror({
                 emittedOriginal = original;
                 emit('mirror:original', original);
             }
-            const processed = processedSnapshot(state);
-            if (processed && processed !== emittedProcessed) {
-                emittedProcessed = processed;
-                emit('mirror:image', processed);
+            // Only a signal: the mirror pulls the grid pixels itself (see
+            // mirror/view.js), so the hot path carries two integers instead
+            // of a base64 PNG.
+            const signal = processedSignal(state);
+            if (signal && signal !== emittedProcessed) {
+                emittedProcessed = signal;
+                emit('mirror:image', signal);
             }
             pushLayers();
         } catch (err) {
@@ -600,7 +561,7 @@ export function createMirror({
         emittedProcessed = null;
         pushZones();
         pushCursors();
-        pushImage(); // original + processed + layers
+        pushImage(); // original + grid signal + layers
         pushEffect();
         pushZoom();
     });

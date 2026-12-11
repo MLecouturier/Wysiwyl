@@ -31,7 +31,7 @@ import { getLfoOffset, configureLfo, resetLfos } from './lfo.js';
 const invoke = (...args) => window.__TAURI__.core.invoke(...args);
 
 // Cross-domain hooks injected by main.js at startup.
-let hooks = { isMirrorOpen: () => false, mirrorSnapshotMaxW: 1600 };
+let hooks = { isMirrorOpen: () => false };
 export function configureImageEditor(injected) {
     hooks = { ...hooks, ...injected };
 }
@@ -123,11 +123,6 @@ function buildParams() {
     dither,
     dither_levels:     sliderToDitherLevels(posterizeSlider),
     dither_strength:   simplifySlider,
-    // Projection snapshot: the backend encodes the mirror-ready image with
-    // the render itself, keeping the UI thread clear of PNG encoding during
-    // LFO modulation (see mirror/window.js). Null while the projection is
-    // closed, so nothing is encoded for nothing.
-    mirror_snapshot_max_w: hooks.isMirrorOpen() ? hooks.mirrorSnapshotMaxW : null,
   };
 }
 
@@ -241,6 +236,22 @@ let pending = false;
 let rerun = false; // a refresh was requested while one was in flight
 let rerunLight = false; // the replay keeps the lightest mode requested
 let lastDimensionsInfo = null; // remembers the last result, to retranslate on locale change
+// Parameters of the last render actually installed, and a counter of the
+// original image replacements. An LFO modulating a cheap adjustment asks for a
+// render ~30 times a second, most often with the same quantized value: the
+// backend is a pure function of (original, params), so an identical request
+// needs no IPC and no repaint at all. Any path that replaces the original bumps
+// the epoch, which always forces the next render.
+let lastRenderKey = null;
+let renderEpoch = 0;
+
+// Forgets the last rendered parameters: the original image is about to be
+// replaced (new document, rotate/crop/transform, session load), so an identical
+// parameter set must not be mistaken for an unchanged image.
+export function invalidateRender() {
+  lastRenderKey = null;
+  renderEpoch += 1;
+}
 
 // Renders the processed grid. The backend runs the render off the main
 // thread, so requests can overlap: one requested while another is in
@@ -254,6 +265,11 @@ let lastDimensionsInfo = null; // remembers the last result, to retranslate on l
 // tools or repaint the highlights every frame.
 export async function refresh(light = false) {
   if (!viewer.hasImage) return;
+  const params = buildParams();
+  const epoch = renderEpoch;
+  const key = JSON.stringify(params);
+  // Nothing changed since the last installed render: no IPC, no repaint.
+  if (!pending && key === lastRenderKey) return;
   if (pending) {
     rerun = true;
     // The replay keeps the lightest mode only if *every* concurrent
@@ -268,15 +284,10 @@ export async function refresh(light = false) {
   try {
     const prevW = viewer.gridW;
     const prevH = viewer.gridH;
-    const buf = await invoke('apply_image_adjustments', {
-      params: buildParams(),
-    });
+    const buf = await invoke('apply_image_adjustments', { params });
     const decoded = decodePixelResponse(buf);
 
     viewer.processedPixels = decoded;
-    // The backend shipped the mirror-ready data URL with this very render
-    // (null while the projection is closed): the mirror reuses it as is.
-    viewer.processedSnapshot = decoded.snapshot;
     // Adopt the new grid before repainting: the repaint emits
     // viewer-image-changed, whose mirror push reads gridW/gridH from this
     // state to detect a reshape — reading them afterwards would pair the new
@@ -284,6 +295,9 @@ export async function refresh(light = false) {
     viewer.totalPixels = decoded.width * decoded.height;
     viewer.gridW = decoded.width;
     viewer.gridH = decoded.height;
+    // Remember what this render was made of (only if the original did not
+    // change meanwhile: the epoch then differs and the key is dropped).
+    lastRenderKey = epoch === renderEpoch ? key : null;
 
     updatePreviewSrc();
 
@@ -345,6 +359,9 @@ export async function startDocumentFromImage(result) {
     viewerEmpty.classList.add('hidden');
 
     syncLabels();
+    // The original was just replaced on the backend too: an identical
+    // parameter set must not be mistaken for an unchanged image.
+    invalidateRender();
     await refresh();
     resetHistory(); // a new image is a fresh undo baseline
     resetZoom();    // a new image starts fit to the viewer
@@ -377,6 +394,9 @@ async function applyReshapedImage(result) {
     resetAllSynthZones();
     syncLabels();
     updatePreviewSrc();
+    // The original image was replaced: the column count and every setting
+    // may be unchanged, so force the next render.
+    invalidateRender();
     await refresh();
     resetHistory(); // a reshape is a fresh undo baseline
     resetZoom();    // the reshaped image starts fit to the viewer

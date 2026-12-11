@@ -64,7 +64,7 @@ import {
     cropState, cropDragTargetAt, updateCropDrag, drawCropOverlay,
     applyCropRatioToRect, clampCropRect, CROP_HANDLE_CURSORS,
     cropApplyBtn, transformApplyBtn, refreshDimensionsInfo, configureImageEditor,
-    startDocumentFromImage,
+    startDocumentFromImage, invalidateRender,
 } from './image/editor.js';
 import {
     canPan, isSpacePanModifier, isPanning, syncViewerSurfaces, configureZoom,
@@ -861,6 +861,9 @@ async function applyLoadedSession(session) {
         // synth list is still empty here): the synths restored by
         // load_session already hold their zones, in the session's own grid
         // coordinates, on the backend's side.
+        // The backend already replaced the original image: force the render
+        // even when the settings match the previous document's.
+        invalidateRender();
         await refresh();
 
         // Restore the tempo, the launch quantization and the synths
@@ -1048,7 +1051,6 @@ const mirror = createMirror({
         gridW: viewer.gridW,
         gridH: viewer.gridH,
         processedPixels: viewer.processedPixels,
-        processedSnapshot: viewer.processedSnapshot,
         originalPng: viewer.originalPng,
         origWidth: viewer.origWidth,
         origHeight: viewer.origHeight,
@@ -1120,9 +1122,6 @@ appEvents.on('viewer-zoom-changed', () => {
 // mirror is created above).
 configureImageEditor({
     isMirrorOpen: () => mirror.isOpen(),
-    // Size of the projection snapshot the backend encodes with each render
-    // while the mirror is open (see apply_image_adjustments / buildParams)
-    mirrorSnapshotMaxW: MIRROR_SNAPSHOT_MAX_W,
 });
 
 // ---------- Init ----------

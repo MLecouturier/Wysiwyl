@@ -149,10 +149,6 @@ export const viewer = {
     origHeight: 0,
     originalPng: null,            // base64 PNG of the original image
     processedPixels: null,        // { width, height, rgba } of the last processed render
-    // data URL of the projection-ready snapshot (downscaled PNG) encoded
-    // by the backend with that same render; null when no snapshot was asked
-    // for (projection closed) or the render predates the mirror opening
-    processedSnapshot: null,
     totalPixels: 0,               // total number of pixels in the current grid
     gridW: 1,                     // current grid width in pixels
     gridH: 1,                     // current grid height in pixels

@@ -17,6 +17,7 @@
 // requestAnimationFrame loop, a non-animated one is repainted on each cursor
 // tick.
 import { computeZoomedLayout, drawZones, drawCursorCell, MUTE_GLYPH } from '../core/geometry.js';
+import { decodePixelResponse } from '../core/utils.js';
 import {
     effectOrDefault, defaultOptions, sanitizeOptions, updateTrail, clearTrails, gridChanged,
 } from './effects.js';
@@ -157,16 +158,16 @@ function applyCursors(cursors) {
     stateChanged(); // the cursor ticks feed every effect, animated or not
 }
 
-// Two <img> elements per surface, alternated: the one currently displayed is
-// never reused while it is on screen (setting its src would blank it until
-// the next decode) and no Image is allocated per push — the LFO-modulated
-// repaints push a new snapshot ~30 times a second.
+// Two <img> elements, alternated: the one currently displayed is never reused
+// while it is on screen (setting its src would blank it until the next decode)
+// and no Image is allocated per push — the LFO-modulated repaints push a new
+// snapshot ~30 times a second. Only the original surface uses them: the grid
+// render arrives as raw pixels and is painted into a canvas (see pullGrid).
 const surfaceImages = {
     original: [new Image(), new Image()],
-    processed: [new Image(), new Image()],
 };
 
-// Loads a pushed snapshot into its surface. The decode is asynchronous
+// Loading of a pushed snapshot into its surface. The decode is asynchronous
 // (img.decode, which also keeps drawImage from decoding synchronously); a
 // token discards a push superseded before its decode completed.
 function setSurface(name, { src, lossy }) {
@@ -185,6 +186,53 @@ function setSurface(name, { src, lossy }) {
             if (surfaceTokens[name] !== token) return; // aborted by a newer push
             console.error(`Error while decoding the mirror's ${name} surface:`, err);
         });
+}
+
+// Grid render: pulled from the backend as raw RGBA (12-byte header + flat
+// pixels, see image_processing::mirror_grid) and painted into a canvas.
+// This used to be a PNG data URL pushed through the event bus and decoded by
+// an <img> on every LFO frame — the single most expensive thing the projection
+// did. Two pooled canvases, alternated like the <img>s above, so the one being
+// displayed is never painted over.
+const gridCanvases = [document.createElement('canvas'), document.createElement('canvas')];
+let gridToken = 0;
+let gridPulling = false;
+let gridAgain = false;
+
+async function pullGrid() {
+    // One pull at a time; a signal arriving meanwhile is replayed once, so the
+    // latest grid always lands without queueing a burst.
+    if (gridPulling) {
+        gridAgain = true;
+        return;
+    }
+    gridPulling = true;
+    const token = ++gridToken;
+    try {
+        const buf = await invoke('mirror_grid');
+        if (token !== gridToken) return; // superseded by a newer signal
+        const { width, height, rgba } = decodePixelResponse(buf);
+        if (!width || !height) return;
+        const current = surfaces.processed?.img;
+        const canvas = gridCanvases.find(c => c !== current) ?? gridCanvases[0];
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        canvas.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
+        surfaces.processed = { img: canvas, lossy: false, w: width, h: height };
+        stateChanged();
+    } catch (err) {
+        // The grid is being rebuilt (an image change) or none is loaded: the
+        // next signal repaints it.
+        if (err?.code !== 'no_image_loaded' && err?.code !== 'image_changed') {
+            console.error('Error while pulling the mirror grid:', err);
+        }
+    } finally {
+        gridPulling = false;
+        if (gridAgain) {
+            gridAgain = false;
+            pullGrid();
+        }
+    }
 }
 
 // Paints the active effect's mask (viewport-sized) and returns the mask
@@ -370,7 +418,9 @@ listen('mirror:image', (event) => {
         clearTrails();
         if (cursorData) updateTrail(cursorData);
     }
-    setSurface('processed', event.payload);
+    // The pixels themselves are pulled from the backend (raw RGBA): the event
+    // only says the grid changed.
+    pullGrid();
     if (reshaped) {
         // The overlays live in grid space: only a dimension change moves
         // them — a plain repaint leaves the zone and cursor layers alone

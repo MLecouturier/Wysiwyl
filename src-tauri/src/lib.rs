@@ -25,6 +25,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ImageState::default())
+        .manage(image_processing::RenderCacheState::default())
         .manage(MetronomeState::default())
         .manage(SynthState::default())
         .manage(MidiState::default())
@@ -80,6 +81,7 @@ pub fn run() {
             image_processing::preview_image_transform,
             image_processing::apply_image_transform,
             image_processing::apply_image_adjustments,
+            image_processing::mirror_grid,
             // --- Sessions (session.rs) ---
             session::save_session,
             // --- Open a file (open.rs) ---
