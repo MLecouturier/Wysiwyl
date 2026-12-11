@@ -2652,13 +2652,24 @@ impl Pacer {
     }
 }
 
-/// Sleeps until `deadline`: a coarse OS sleep up to ~1 ms before it, then
-/// a short yield loop for the remainder, so the wake lands within tens of
-/// microseconds of the deadline whatever the OS timer granularity. Shared with
-/// the gate scheduler, which needs the same precision for its deferred Note
-/// Offs.
+/// Sleeps until `deadline`: a coarse OS sleep, then a short yield loop for the
+/// last `SPIN` of the wait. Shared with the gate scheduler, which needs the
+/// same behaviour for its deferred Note Offs.
+///
+/// Why a hybrid wait, and why only this much (measured on an Apple M4, release
+/// build, 200 wakes of 16.7 ms): `thread::sleep` overshoots its deadline by
+/// 3.2 ms (p50) / 4.2 ms (p99), and an absolute `mach_wait_until` does exactly
+/// the same — this is the system's wake-up latency for a sleeping thread, not
+/// an API choice. The overshoot is a *constant*: the interval between two wakes
+/// stays exact (the pacer targets an absolute grid), so the jitter the ear can
+/// hear is the 1 ms spread of that latency, which no waiting policy removes.
+/// The spin can only shave the constant part — recovering the whole 3.5 ms
+/// would need a ~4 ms spin and cost ~10 % of a core, which is not worth a
+/// delay nobody hears. It is therefore kept as a small safety net for a sleep
+/// that returns *early* (the only case where the loop is entered on macOS:
+/// ~60 µs per wake), not as a precision mechanism.
 pub(crate) fn sleep_until(deadline: Instant) {
-    const SPIN: Duration = Duration::from_micros(1_000);
+    const SPIN: Duration = Duration::from_micros(250);
     loop {
         let now = Instant::now();
         if now >= deadline {
