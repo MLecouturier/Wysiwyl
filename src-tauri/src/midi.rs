@@ -144,13 +144,50 @@ fn create_virtual_connection() -> Option<MidiOutputConnection> {
 /// inside the metronome tick.
 const FAILED_OPEN_RETRY: Duration = Duration::from_secs(2);
 
+/// Upper bound of that backoff: a port that keeps failing (a config pointing
+/// at an index that no longer exists, an unplugged device whose index is
+/// reused) is retried at most this often, instead of re-enumerating the MIDI
+/// subsystem every couple of seconds on the metronome thread. A hot-plug clears
+/// the backoff (`reconcile_outputs`), so a device coming back is picked up at
+/// once.
+const FAILED_OPEN_MAX_RETRY: Duration = Duration::from_secs(30);
+
+/// State of a port whose last open failed: when, and how long to wait before
+/// trying again (doubling on each new failure, up to
+/// [`FAILED_OPEN_MAX_RETRY`]).
+pub struct FailedOpen {
+    at: Instant,
+    retry: Duration,
+}
+
+impl FailedOpen {
+    /// A port that just failed for the first time.
+    fn first(now: Instant) -> Self {
+        Self {
+            at: now,
+            retry: FAILED_OPEN_RETRY,
+        }
+    }
+
+    /// Whether the port may be tried again.
+    fn retry_due(&self) -> bool {
+        self.at.elapsed() >= self.retry
+    }
+
+    /// Records one more failure of the same port, backing off.
+    fn failed_again(&mut self, now: Instant) {
+        self.at = now;
+        self.retry = (self.retry * 2).min(FAILED_OPEN_MAX_RETRY);
+    }
+}
+
 impl MidiState {
     /// Runs `f` with the open connection for the given port, opening it
     /// lazily on first use. Notes are silently dropped if the port is
-    /// unavailable; a failed open is retried at most every
-    /// `FAILED_OPEN_RETRY`. A send error (device unplugged) drops the
-    /// connection, so the next message reopens the port. `f` returns
-    /// whether every send succeeded.
+    /// unavailable; a failed open is retried with a growing backoff (see
+    /// [`FailedOpen`]). A send error (device unplugged) drops the connection,
+    /// so the next message reopens the port. `f` returns whether every send
+    /// succeeded.
     fn with_connection(
         &self,
         port_index: usize,
@@ -160,7 +197,7 @@ impl MidiState {
             let failed = self.failed_opens.lock_safe();
             if failed
                 .get(&port_index)
-                .is_some_and(|at| at.elapsed() < FAILED_OPEN_RETRY)
+                .is_some_and(|open| !open.retry_due())
             {
                 return;
             }
@@ -173,9 +210,12 @@ impl MidiState {
                     self.failed_opens.lock_safe().remove(&port_index);
                 }
                 None => {
+                    let now = Instant::now();
                     self.failed_opens
                         .lock_safe()
-                        .insert(port_index, Instant::now());
+                        .entry(port_index)
+                        .and_modify(|open| open.failed_again(now))
+                        .or_insert_with(|| FailedOpen::first(now));
                     return;
                 }
             }
@@ -186,6 +226,14 @@ impl MidiState {
                 connections.remove(&port_index);
             }
         }
+    }
+
+    /// Opens the port now if it is not open yet, so the first note does not
+    /// pay for the OS enumeration inside a metronome wake. Called from the
+    /// command paths (a routing change, a manual step), never from the tick;
+    /// a failure is recorded with the usual backoff.
+    pub fn preopen(&self, port_index: usize) {
+        self.with_connection(port_index, |_| true);
     }
 
     /// Drops the output connections whose port disappeared or whose index
@@ -849,6 +897,24 @@ pub fn get_known_programs(state: State<'_, MidiState>) -> Vec<KnownProgram> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A port that keeps failing is retried with a growing delay, so a config
+    /// pointing at an index that no longer exists cannot re-enumerate the MIDI
+    /// subsystem on every note from the metronome thread.
+    #[test]
+    fn a_failed_open_backs_off_up_to_the_cap() {
+        let now = Instant::now();
+        let mut open = FailedOpen::first(now);
+        assert_eq!(open.retry, FAILED_OPEN_RETRY);
+        assert!(!open.retry_due(), "a fresh failure is not retried at once");
+
+        open.failed_again(now);
+        assert_eq!(open.retry, FAILED_OPEN_RETRY * 2);
+        for _ in 0..10 {
+            open.failed_again(now);
+        }
+        assert_eq!(open.retry, FAILED_OPEN_MAX_RETRY);
+    }
 
     #[test]
     fn a_buffer_carrying_several_messages_is_split() {

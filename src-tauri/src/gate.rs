@@ -114,6 +114,12 @@ impl GateState {
 /// due cannot spin the loop.
 const MIN_WAIT: Duration = Duration::from_millis(1);
 
+/// How long before a deadline the channel wait stops: `recv_timeout` alone
+/// carries the OS timer granularity (~1 ms) into every deferred Note Off,
+/// which is audible on a short pizzicato gate. The last slice uses the same
+/// hybrid wait as the metronome (`metronome::sleep_until`).
+const WAKE_PRECISION: Duration = Duration::from_micros(500);
+
 fn run(app: AppHandle, rx: Receiver<GateEvent>) {
     let mut pending: Vec<GateEvent> = Vec::new();
     loop {
@@ -130,18 +136,27 @@ fn run(app: AppHandle, rx: Receiver<GateEvent>) {
 
         // Wait until the earliest deadline, or a new gate, whichever comes
         // first. No pending gate: block until one arrives.
-        let timeout = pending
-            .iter()
-            .map(|g| g.deadline().saturating_duration_since(Instant::now()))
-            .min()
-            .map(|t| t.max(MIN_WAIT));
-        match timeout {
-            Some(t) => match rx.recv_timeout(t) {
-                Ok(event) => pending.push(event),
-                Err(RecvTimeoutError::Timeout) => {}
-                // The state was dropped (app shutting down): stop the thread
-                Err(RecvTimeoutError::Disconnected) => return,
-            },
+        let earliest = pending.iter().map(|g| g.deadline()).min();
+        match earliest.map(|deadline| deadline.saturating_duration_since(Instant::now())) {
+            Some(until_due) => {
+                // Coarse wait on the channel, stopping a little before the
+                // deadline so a gate arriving meanwhile is still picked up.
+                let coarse = until_due.max(MIN_WAIT).saturating_sub(WAKE_PRECISION);
+                if !coarse.is_zero() {
+                    match rx.recv_timeout(coarse) {
+                        Ok(event) => pending.push(event),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        // The state was dropped (app shutting down): stop the thread
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                // Precise wait for the rest of the slice: the earliest
+                // deadline may have moved (an event just arrived), and the
+                // slice is bounded so a far deadline keeps the coarse wait.
+                if let Some(deadline) = pending.iter().map(|g| g.deadline()).min() {
+                    crate::metronome::sleep_until(deadline.min(Instant::now() + WAKE_PRECISION));
+                }
+            }
             None => match rx.recv() {
                 Ok(event) => pending.push(event),
                 Err(_) => return,

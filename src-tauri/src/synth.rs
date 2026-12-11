@@ -674,6 +674,10 @@ pub fn set_synth_midi_port(
         (old_port, channel)
     };
     if old_port != port {
+        // Open the new port now: the first note of the next step then does not
+        // pay for the OS enumeration inside a metronome wake (see
+        // `MidiState::preopen`).
+        midi_state.preopen(port);
         // Carry the selected sound over to the new instrument: the program
         // known for the synth's channel is re-sent on the newly selected
         // port (with its bank, when known), and every synth now on that

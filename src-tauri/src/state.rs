@@ -614,13 +614,20 @@ impl Synth {
     /// no note is ever left hanging.
     pub fn release_notes(&mut self, midi: &MidiState) {
         let (port, channel) = (self.config.midi_port, self.config.channel);
+        self.release_notes_with(|note| midi.note_off(port, channel, note));
+    }
+
+    /// [`Synth::release_notes`], handing each Note Off to `emit_off` instead
+    /// of sending it: lets the metronome tick queue the messages and send
+    /// them once the synth lock is released (see `WakeOutput`).
+    pub fn release_notes_with(&mut self, mut emit_off: impl FnMut(u8)) {
         if self.playback.note_is_on {
-            midi.note_off(port, channel, self.playback.note);
+            emit_off(self.playback.note);
             self.playback.note_is_on = false;
         }
         for voice in self.playback.poly_voices.iter_mut() {
             if voice.note_is_on {
-                midi.note_off(port, channel, voice.note);
+                emit_off(voice.note);
                 voice.note_is_on = false;
             }
         }
@@ -1210,9 +1217,10 @@ pub enum RecordedNote {
 /// opened lazily, on first use by a synthesizer.
 pub struct MidiState {
     pub connections: Mutex<HashMap<usize, crate::midi::OutputConnection>>,
-    /// Instant of the last failed open per port index: the port is not
-    /// retried on every note while it is missing (see `with_connection`).
-    pub failed_opens: Mutex<HashMap<usize, std::time::Instant>>,
+    /// Instant of the last failed open per port index, with its backoff: the
+    /// port is not retried on every note while it is missing (see
+    /// `midi::with_connection`).
+    pub failed_opens: Mutex<HashMap<usize, crate::midi::FailedOpen>>,
     /// Last known program per (output port, channel), learned from the
     /// MIDI input or set by the app itself. Survives synth removal: it is
     /// channel state, not synth state.

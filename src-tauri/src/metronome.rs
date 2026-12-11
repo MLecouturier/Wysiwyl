@@ -274,26 +274,121 @@ impl ArticulationPlan {
     }
 }
 
-/// Sends the planned messages in order (every Note Off before the Note Ons).
-fn send_messages(midi: &MidiState, port: usize, channel: u8, messages: &[NoteMessage]) {
-    for message in messages {
-        match *message {
-            NoteMessage::On { note, velocity } => midi.note_on(port, channel, note, velocity),
-            NoteMessage::Off { note } => midi.note_off(port, channel, note),
+/// One outgoing MIDI note message, with the routing captured at the instant it
+/// was decided (a command changing the port or the channel in the meantime
+/// cannot redirect it, and cannot race the flush either: both take the synth
+/// lock).
+struct QueuedNote {
+    port: usize,
+    channel: u8,
+    message: NoteMessage,
+}
+
+/// A UI event produced by a wake, kept as a typed payload until it is emitted.
+enum WakeEvent {
+    Tick(PixelTick),
+    Upcoming(PixelUpcoming),
+    PatternStep(PlayPatternStep),
+    Stopped(SynthStopped),
+    State(SynthStateEvent),
+}
+
+/// Outbound work of one metronome wake: the notes the step decided to send and
+/// the UI events it produced.
+///
+/// The split matters. The **events** are flushed after the image and synth
+/// locks are released: emitting a Tauri event (payload serialization + webview
+/// dispatch) under those locks made the tick's critical section as long as a
+/// wake, which is what starved the gate scheduler and every command.
+///
+/// The **notes** stay inside the critical section on purpose: a routing change,
+/// a stop or a kill switch taking the synth lock between the flag update
+/// (`ArticulationState::apply`) and the send would release a note that has not
+/// been started yet, and the queued Note On would then land on a channel or a
+/// port nothing tracks any more — a stuck note. Queueing them still keeps the
+/// planning code free of MIDI side effects and the send order explicit.
+///
+/// The buffer is reused across wakes: nothing is allocated per wake.
+#[derive(Default)]
+struct WakeOutput {
+    notes: Vec<QueuedNote>,
+    events: Vec<WakeEvent>,
+}
+
+impl WakeOutput {
+    fn clear(&mut self) {
+        self.notes.clear();
+        self.events.clear();
+    }
+
+    /// Queues the planned messages in order (every Note Off before the
+    /// Note Ons).
+    fn push_messages(&mut self, port: usize, channel: u8, messages: &[NoteMessage]) {
+        self.notes
+            .extend(messages.iter().map(|&message| QueuedNote {
+                port,
+                channel,
+                message,
+            }));
+    }
+
+    fn push_off(&mut self, port: usize, channel: u8, note: u8) {
+        self.notes.push(QueuedNote {
+            port,
+            channel,
+            message: NoteMessage::Off { note },
+        });
+    }
+
+    fn stopped(&mut self, id: u32) {
+        self.events.push(WakeEvent::Stopped(SynthStopped { id }));
+    }
+
+    /// Sends the queued MIDI messages, in the order they were planned
+    /// (every Note Off before the Note Ons of a step). Called with the synth
+    /// lock still held: see the type documentation.
+    fn flush_notes(&mut self, midi: &MidiState) {
+        for queued in self.notes.drain(..) {
+            match queued.message {
+                NoteMessage::On { note, velocity } => {
+                    midi.note_on(queued.port, queued.channel, note, velocity);
+                }
+                NoteMessage::Off { note } => {
+                    midi.note_off(queued.port, queued.channel, note);
+                }
+            }
         }
+    }
+
+    /// Emits the queued UI events, in the order they were produced.
+    fn flush_events(&mut self, app: &AppHandle) {
+        self.events.drain(..).for_each(|event| match event {
+            WakeEvent::Tick(payload) => {
+                let _ = app.emit("synth-pixel-tick", payload);
+            }
+            WakeEvent::Upcoming(payload) => {
+                let _ = app.emit("synth-pixel-upcoming", payload);
+            }
+            WakeEvent::PatternStep(payload) => {
+                let _ = app.emit("synth-play-pattern-step", payload);
+            }
+            WakeEvent::Stopped(payload) => {
+                let _ = app.emit("synth-stopped", payload);
+            }
+            WakeEvent::State(payload) => {
+                let _ = app.emit("synth-state", payload);
+            }
+        });
     }
 }
 
 /// Applies a plan immediately: playback flags, MIDI messages, and the note
 /// generation bump that cancels any deferred Note Off of the previous note.
-fn apply_plan(synth: &mut Synth, midi: &MidiState, plan: ArticulationPlan) {
+/// The messages are queued so the caller sends them at a single, explicit
+/// point (see [`WakeOutput`]).
+fn apply_plan(synth: &mut Synth, plan: ArticulationPlan, out: &mut WakeOutput) {
     plan.state.apply(&mut synth.playback);
-    send_messages(
-        midi,
-        synth.config.midi_port,
-        synth.config.channel,
-        &plan.messages,
-    );
+    out.push_messages(synth.config.midi_port, synth.config.channel, &plan.messages);
     if plan.has_note_ons() {
         synth.playback.note_generation = synth.playback.note_generation.wrapping_add(1);
     }
@@ -1169,6 +1264,10 @@ fn wake_fires(accumulator: &mut f64, step_ratio: f64, on_boundary: bool) -> Opti
 /// `timing` carries the planned wake timeline of the metronome thread, used
 /// to announce the next pixel through `synth-pixel-upcoming`; it is `None`
 /// for a manual step (no announcement).
+///
+/// `out` collects the MIDI messages and the UI events of the step: the caller
+/// sends and emits them once the image and synth locks are released.
+#[allow(clippy::too_many_arguments)] // flat by design: the step context is threaded explicitly
 fn step_synth_once(
     app: &AppHandle,
     synth: &mut Synth,
@@ -1177,6 +1276,7 @@ fn step_synth_once(
     tick: TickConfig,
     wake: Option<u64>,
     timing: Option<WakeTiming>,
+    out: &mut WakeOutput,
 ) -> StepOutcome {
     let width = image.width() as usize;
     let height = image.height() as usize;
@@ -1235,7 +1335,7 @@ fn step_synth_once(
             synth.stop_playback(midi);
             synth.playback.cursor = 0;
             synth.playback.play_forward = true;
-            let _ = app.emit("synth-stopped", SynthStopped { id: synth.id });
+            out.stopped(synth.id);
         }
         return StepOutcome::default();
     }
@@ -1248,18 +1348,15 @@ fn step_synth_once(
     if !gate.plays {
         // The halo follows every step, rests included.
         if gate.enabled {
-            let _ = app.emit(
-                "synth-play-pattern-step",
-                PlayPatternStep {
-                    id: synth.id,
-                    step: gate.step,
-                },
-            );
+            out.events.push(WakeEvent::PatternStep(PlayPatternStep {
+                id: synth.id,
+                step: gate.step,
+            }));
         }
         // Keep the visual lead alive across rests: the next step is announced
         // (its play-pattern halo moves ahead of the sound), while the cursor
         // only moves when that step plays a pixel.
-        announce_next_pixel(app, synth, None, timing, width, height);
+        announce_next_pixel(synth, None, timing, width, height, out);
         return StepOutcome::default();
     }
 
@@ -1458,7 +1555,7 @@ fn step_synth_once(
                 skip_if_playing,
             });
     } else {
-        apply_plan(synth, midi, plan);
+        apply_plan(synth, plan, out);
 
         // Pizzicato: with the sustain disabled, release the notes right after
         // their articulation. Without a minimum gate the Note Off is sent
@@ -1472,14 +1569,15 @@ fn step_synth_once(
         // rhythm is unchanged: note lengths still pace the pixels.
         if !synth.config.note_sustain {
             if gate_ms == 0 {
-                synth.release_notes(midi);
+                let (port, channel) = (synth.config.midi_port, synth.config.channel);
+                synth.release_notes_with(|note| out.push_off(port, channel, note));
             } else {
                 schedule_note_offs(app, synth, Duration::from_millis(gate_ms as u64), false);
             }
         }
     }
 
-    let _ = app.emit("synth-pixel-tick", payload);
+    out.events.push(WakeEvent::Tick(payload));
 
     // Then advance the playhead for the next step, following the current
     // travel direction (see `advance_playhead`).
@@ -1494,7 +1592,7 @@ fn step_synth_once(
     // and the authoritative tick still corrects the display if the sequence
     // changed in the meantime. Nothing is announced at the end of a one-shot
     // sequence or when there is no planned instant (manual step).
-    announce_next_pixel(app, synth, note_length, timing, width, height);
+    announce_next_pixel(synth, note_length, timing, width, height, out);
 
     StepOutcome {
         played: true,
@@ -2463,8 +2561,10 @@ impl Pacer {
 
 /// Sleeps until `deadline`: a coarse OS sleep up to ~1 ms before it, then
 /// a short yield loop for the remainder, so the wake lands within tens of
-/// microseconds of the deadline whatever the OS timer granularity.
-fn sleep_until(deadline: Instant) {
+/// microseconds of the deadline whatever the OS timer granularity. Shared with
+/// the gate scheduler, which needs the same precision for its deferred Note
+/// Offs.
+pub(crate) fn sleep_until(deadline: Instant) {
     const SPIN: Duration = Duration::from_micros(1_000);
     loop {
         let now = Instant::now();
@@ -2572,12 +2672,12 @@ fn next_step_announcement(
 /// cursor stays on its pixel), while `pattern_step` follows every step of the
 /// pattern.
 fn announce_next_pixel(
-    app: &AppHandle,
     synth: &mut Synth,
     note_length: Option<f64>,
     timing: Option<WakeTiming>,
     width: usize,
     height: usize,
+    out: &mut WakeOutput,
 ) {
     let Some(timing) = timing else {
         return;
@@ -2612,19 +2712,16 @@ fn announce_next_pixel(
     }
     let (cursor, pattern_step) = upcoming_targets(synth, sequence);
     synth.playback.upcoming_seq = synth.playback.upcoming_seq.wrapping_add(1);
-    let _ = app.emit(
-        "synth-pixel-upcoming",
-        PixelUpcoming {
-            id: synth.id,
-            cursor,
-            w: width,
-            h: height,
-            due_at_ms,
-            step_ms,
-            seq: synth.playback.upcoming_seq,
-            pattern_step,
-        },
-    );
+    out.events.push(WakeEvent::Upcoming(PixelUpcoming {
+        id: synth.id,
+        cursor,
+        w: width,
+        h: height,
+        due_at_ms,
+        step_ms,
+        seq: synth.playback.upcoming_seq,
+        pattern_step,
+    }));
 }
 
 /// Absolute due instant (epoch ms) of the next beat boundary, derived from the
@@ -2646,6 +2743,7 @@ fn next_beat_due_at_ms(
 
 /// Advances one playing synth by one wake of the master grid: start sync,
 /// tempo accumulator, master-tempo quantize, and the step itself.
+#[allow(clippy::too_many_arguments)] // flat by design: the wake context is threaded explicitly
 fn tick_synth(
     app: &AppHandle,
     synth: &mut Synth,
@@ -2654,6 +2752,7 @@ fn tick_synth(
     tick: TickConfig,
     wake: u64,
     wake_base: Option<WakeBase>,
+    out: &mut WakeOutput,
 ) {
     // Scene change: a synth that left the scene keeps playing until the
     // quantization boundary (the same one a started synth waits for), then
@@ -2665,7 +2764,7 @@ fn tick_synth(
         let (beat_in_bar, is_beat_boundary) = beat_position(tick.time_signature, wake);
         if should_launch(tick.launch_quantize, beat_in_bar, is_beat_boundary) {
             synth.stop_playback(midi);
-            let _ = app.emit("synth-stopped", SynthStopped { id: synth.id });
+            out.stopped(synth.id);
             return;
         }
     }
@@ -2709,7 +2808,7 @@ fn tick_synth(
         synth.playback.armed = false;
         synth.playback.playing = true;
         synth.playback.tempo_accumulator = 0.0;
-        let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing);
+        let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing, out);
         if let Some(length_beats) = outcome.length {
             synth.playback.tempo_accumulator = 1.0 - length_beats;
         }
@@ -2718,13 +2817,10 @@ fn tick_synth(
         // the first step stop the synth again (it already emitted
         // `synth-stopped`), and no "playing" must be reported then.
         if synth.playback.playing {
-            let _ = app.emit(
-                "synth-state",
-                SynthStateEvent {
-                    id: synth.id,
-                    state: SynthPlaybackState::Playing,
-                },
-            );
+            out.events.push(WakeEvent::State(SynthStateEvent {
+                id: synth.id,
+                state: SynthPlaybackState::Playing,
+            }));
         }
         return;
     }
@@ -2751,7 +2847,7 @@ fn tick_synth(
         return;
     };
 
-    let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing);
+    let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing, out);
     if let Some(length_beats) = outcome.length {
         // Note lengths enabled: the played pixel occupies exactly its
         // note's duration. Rewind the accumulator so the next pixel is due
@@ -2849,9 +2945,13 @@ fn run_metronome(
     // messages (Start/Stop) are sent on the engage/disengage transitions,
     // including the thread's own start and exit.
     let mut was_master = false;
+    // Outbound work of the current wake, reused across wakes (see WakeOutput):
+    // cleared at the top of each iteration, flushed once the locks are released.
+    let mut out = WakeOutput::default();
     let alive = || generation.load(Ordering::Acquire) == my_generation;
 
     while alive() {
+        out.clear();
         // --- Clock mode, read live so UI changes apply ---
         let mode = ClockMode::decode(mode.load(Ordering::Relaxed));
         let master = mode == ClockMode::Master;
@@ -2961,28 +3061,52 @@ fn run_metronome(
         let midi_state = app.state::<MidiState>();
 
         // Image then synths, in the mandated order (see locks.rs): this
-        // loop holds both while stepping every synth.
-        let processed = image_state.processed.lock_safe();
-        match processed.as_ref() {
-            Some(image) => {
-                let mut synths = synth_state.synths.lock_safe();
-                for synth in synths.values_mut() {
-                    // Armed synths (start_pending) are ticked too, so the launch
-                    // gate is evaluated on every wake.
-                    if synth.playback.playing || synth.playback.start_pending {
-                        tick_synth(app, synth, image, &midi_state, tick, wake, wake_base);
+        // loop holds both while stepping every synth. The MIDI messages and
+        // the UI events are only queued here and flushed below, once both
+        // locks are released: the gate scheduler and the commands calling
+        // `with_locked_synth` then wait for the note decisions only, never for
+        // a port send or a webview dispatch.
+        {
+            let processed = image_state.processed.lock_safe();
+            match processed.as_ref() {
+                Some(image) => {
+                    let mut synths = synth_state.synths.lock_safe();
+                    for synth in synths.values_mut() {
+                        // Armed synths (start_pending) are ticked too, so the
+                        // launch gate is evaluated on every wake.
+                        if synth.playback.playing || synth.playback.start_pending {
+                            tick_synth(
+                                app,
+                                synth,
+                                image,
+                                &midi_state,
+                                tick,
+                                wake,
+                                wake_base,
+                                &mut out,
+                            );
+                        }
+                    }
+                }
+                None => {
+                    // Nothing to read: the processed grid is being rebuilt (an
+                    // image change puts it back, the frontend re-renders it
+                    // right after) or the document has none. Ticking nothing
+                    // would freeze a sounding synth with its note on and
+                    // nothing left to release it, so stop it here instead of
+                    // stalling silently.
+                    for id in stop_all_synths(&synth_state, &midi_state) {
+                        out.stopped(id);
                     }
                 }
             }
-            None => {
-                // Nothing to read: the processed grid is being rebuilt (an image
-                // change puts it back, the frontend re-renders it right after)
-                // or the document has none. Ticking nothing would freeze a
-                // sounding synth with its note on and nothing left to release
-                // it, so stop it here instead of stalling silently.
-                stop_engine(app);
-            }
+            // The notes are sent with the synth lock still held (see
+            // WakeOutput): a routing change must not interleave between the
+            // flag update and the send.
+            out.flush_notes(&midi_state);
         }
+        // Locks released: tell the UI.
+        out.flush_events(app);
 
         wake += 1;
 
@@ -3238,7 +3362,8 @@ pub fn step_synth(
         return Err(err("synth_is_playing").with_param("id", id));
     }
 
-    let outcome = step_synth_once(&app, synth, image, &midi_state, tick, None, None);
+    let mut out = WakeOutput::default();
+    let outcome = step_synth_once(&app, synth, image, &midi_state, tick, None, None, &mut out);
 
     // In the sustained articulation the notes are held for their full
     // duration, so schedule their Note Off: the pixel's note length when
@@ -3273,6 +3398,12 @@ pub fn step_synth(
             None => schedule_note_offs(&app, synth, delay, true),
         }
     }
+    // The notes are sent with the locks still held (see WakeOutput), then the
+    // UI is told once they are released.
+    out.flush_notes(&midi_state);
+    drop(synths);
+    drop(image_guard);
+    out.flush_events(&app);
     Ok(())
 }
 
@@ -4933,8 +5064,76 @@ mod tests {
         assert!(state.running.load(Ordering::Acquire));
     }
 
-    // --- Transport teardown ---
+    // --- Wake output (locks vs. ports and webview) ---
 
+    /// A step's articulation is applied to the playback flags at once (the
+    /// state must stay coherent with what will sound) but the messages are
+    /// queued: the caller decides where they are sent, after every synth of
+    /// the wake has been stepped. The order is the planned one, with the
+    /// routing captured with the messages.
+    #[test]
+    fn the_tick_queues_its_messages_until_the_flush() {
+        let midi = MidiState::default();
+        let mut synth = Synth::new(1);
+        synth.config.midi_port = 3;
+        synth.config.channel = 5;
+        let mut out = WakeOutput::default();
+
+        let plan = ArticulationPlan {
+            messages: vec![
+                NoteMessage::Off { note: 60 },
+                NoteMessage::On {
+                    note: 62,
+                    velocity: 100,
+                },
+            ],
+            state: ArticulationState::Mono {
+                note: 62,
+                note_is_on: true,
+                active_note: true,
+            },
+        };
+        apply_plan(&mut synth, plan, &mut out);
+
+        assert_eq!(synth.playback.note, 62);
+        assert!(synth.playback.note_is_on);
+        assert!(
+            midi.recorded_notes.lock_safe().is_empty(),
+            "a message was sent under the synth lock"
+        );
+
+        // A queued pizzicato release joins the same batch
+        synth.config.note_sustain = false;
+        synth.release_notes_with(|note| out.push_off(3, 5, note));
+        assert!(!synth.playback.note_is_on);
+        assert!(midi.recorded_notes.lock_safe().is_empty());
+
+        out.flush_notes(&midi);
+
+        assert_eq!(
+            midi.recorded_notes.lock_safe().clone(),
+            vec![
+                RecordedNote::Off {
+                    port: 3,
+                    channel: 5,
+                    note: 60
+                },
+                RecordedNote::On {
+                    port: 3,
+                    channel: 5,
+                    note: 62,
+                    velocity: 100
+                },
+                RecordedNote::Off {
+                    port: 3,
+                    channel: 5,
+                    note: 62
+                },
+            ]
+        );
+    }
+
+    // --- Transport teardown ---
     /// A synth holding a note without being driven, a playing one and an
     /// armed one: the teardown must release them all and report them.
     #[test]
