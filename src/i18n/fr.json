@@ -1,8 +1,4 @@
 {
-  "meta": {
-    "name": "Français",
-    "code": "fr"
-  },
   "viewer": {
     "previewAlt": "Aperçu de l'image",
     "noImage": "Aucune image chargée"

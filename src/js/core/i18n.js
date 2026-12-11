@@ -5,7 +5,9 @@
 // To add a new language:
 //   1. Create src/i18n/<code>.json using en.json as a template (same keys).
 //   2. Add an entry { code: "<code>", file: "<code>.json" } to AVAILABLE_LOCALES.
-// That's it — the language selector and detection logic pick it up automatically.
+//   3. Add its endonym (the language's own name, in that language) to
+//      LOCALE_DISPLAY_NAMES in js/main.js: it labels the language switcher.
+// That's it — the selector and the detection logic pick it up automatically.
 
 export const AVAILABLE_LOCALES = [
     { code: 'en', file: 'en.json' },
