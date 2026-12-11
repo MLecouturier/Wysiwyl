@@ -1230,13 +1230,13 @@ window.__TAURI__.event.listen('midi-program', (event) => {
     const { port, channel, program } = event.payload;
     programMap.set(programKey(port, channel), program);
     refreshProgramDisplays(port, channel);
-});
+}).catch(err => console.error('Error in midi-program listener:', err));
 
 // A MIDI device was plugged in or unplugged while the app runs: re-list the
 // output ports in every synth card.
 window.__TAURI__.event.listen('midi-ports-changed', () => {
     refreshMidiPortSelects();
-});
+}).catch(err => console.error('Error in midi-ports-changed listener:', err));
 
 // Hydrate the programs already learned before this page was ready
 invoke('get_known_programs').then(entries => {
@@ -1343,7 +1343,7 @@ window.__TAURI__.event.listen('synth-state', (event) => {
     if (el) setSynthControlsLocked(el, state !== 'stopped');
     syncPlayAllButton();
     updateImageControlsLockState();
-});
+}).catch(err => console.error('Error in synth-state listener:', err));
 
 // A numerator change remaps the play patterns on the backend (source of
 // truth): redraw the affected cards from the event payload.
@@ -1352,14 +1352,14 @@ window.__TAURI__.event.listen('synth-play-pattern', (event) => {
     const el = synthElementById(id);
     if (!el) return;
     applyPlayPattern(el, pattern);
-});
+}).catch(err => console.error('Error in synth-play-pattern listener:', err));
 
 // The halo follows every pattern step, rests included: a played step carries
 // its index in `synth-pixel-tick`, a rest announces it through this event.
 window.__TAURI__.event.listen('synth-play-pattern-step', (event) => {
     const { id, step } = event.payload;
     markPlayPatternStep(id, step);
-});
+}).catch(err => console.error('Error in synth-play-pattern-step listener:', err));
 
 // Automatic stop at the end of the sequence (non-loop mode)
 window.__TAURI__.event.listen('synth-stopped', async (event) => {
@@ -1375,7 +1375,7 @@ window.__TAURI__.event.listen('synth-stopped', async (event) => {
     // Unlock this synth's controls
     setSynthControlsLocked(el, false);
     updateImageControlsLockState();
-});
+}).catch(err => console.error('Error in synth-stopped listener:', err));
 
 // Receiving pixel ticks, one per synth
 window.__TAURI__.event.listen('synth-pixel-tick', (event) => {
@@ -1434,5 +1434,5 @@ window.__TAURI__.event.listen('synth-pixel-tick', (event) => {
         && synthCursorMuted.get(id) === !!muted
         && shownGrid && shownGrid.w === tickW && shownGrid.h === tickH;
     if (!alreadyShown) drawSynthPixel(id, cursor, muted, tickW, tickH);
-});
+}).catch(err => console.error('Error in synth-pixel-tick listener:', err));
 
