@@ -247,6 +247,7 @@ let initialized = false;
 // ---------- Loop ----------
 let rafId = 0;
 let loopStart = 0;   // performance.now() when the loop (re)started
+let pausedAt = null; // performance.now() when a hidden page froze the loop
 let lastTime = 0;    // last phase time in seconds (for out-of-loop refreshes)
 let lastRender = 0;  // performance.now() of the last requested render
 
@@ -529,6 +530,7 @@ function loop(ts) {
     rafId = 0;
     if (!anyEnabled()) {
         loopStart = 0;
+        pausedAt = null;
         redrawGraphs(); // freeze the graphs where they stand
         return;
     }
@@ -552,7 +554,15 @@ function ensureLoop() {
         redrawGraphs();
         return;
     }
-    loopStart = performance.now();
+    if (pausedAt !== null) {
+        // Back from a hidden page: push the origin forward by the time the
+        // loop spent frozen, so the waveform resumes at its phase instead of
+        // jumping to the start of the cycle (the modulation follows).
+        loopStart += performance.now() - pausedAt;
+        pausedAt = null;
+    } else {
+        loopStart = performance.now();
+    }
     lastRender = 0;
     rafId = requestAnimationFrame(loop);
 }
@@ -1099,6 +1109,7 @@ export function resetLfos() {
     assignments.clear();
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     loopStart = 0;
+    pausedAt = null;
     lastTime = 0;
     syncAll();
 }
@@ -1188,7 +1199,13 @@ export function initLfos() {
 
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
-            if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+            // Remember the instant the animation froze: ensureLoop resumes the
+            // phase from there (a background tab must not restart every LFO).
+            if (rafId) {
+                pausedAt = performance.now();
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
         } else {
             ensureLoop();
         }
