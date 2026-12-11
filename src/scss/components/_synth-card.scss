@@ -297,6 +297,17 @@ $synth-title-width: 16rem;
     &:hover { color: $color-text-primary; }
 }
 
+// A play request the synth cannot honour (nothing selected, so nothing to
+// read): the duration readout flashes in the stop color. Customary red =
+// the action was refused; see startSynthsPlayback in cards.js.
+.zones-val.flash { animation: zones-val-flash .9s ease; }
+
+@keyframes zones-val-flash {
+    0%,
+    100% { color: inherit; }
+    50% { color: $color-stop; }
+}
+
 // Helper bars, 2px high, showing how a pixel's channels map to note
 // parameters. They override the .synth-section padding so the
 // background reads as a thin bar.

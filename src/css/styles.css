@@ -1815,6 +1815,18 @@ button.toggle-btn.active:hover {
   color: #e0e0e0;
 }
 
+.zones-val.flash {
+  animation: zones-val-flash 0.9s ease;
+}
+
+@keyframes zones-val-flash {
+  0%, 100% {
+    color: inherit;
+  }
+  50% {
+    color: #c0392b;
+  }
+}
 .luminosity-gradient,
 .saturation-gradient {
   height: 2px;

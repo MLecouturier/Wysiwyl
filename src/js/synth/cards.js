@@ -1733,7 +1733,10 @@ export function toggleSynthMute(id) {
 // too, this keeps the UI from blinking and locking their controls meanwhile.
 export async function startSynthsPlayback(ids) {
     const startable = ids.filter(id => zonesPixelCount(synthHighlights.get(id)?.zones ?? []) > 0);
-    if (startable.length === 0) return;
+    if (startable.length === 0) {
+        flashEmptySelection(ids);
+        return;
+    }
     cancelTransientTools(); // a running transport must not keep a tool armed
     try {
         for (const id of startable) await invoke('start_synth', { id });
@@ -1742,6 +1745,23 @@ export async function startSynthsPlayback(ids) {
         console.error('Error while starting the synths:', err);
         for (const id of startable) await invoke('stop_synth', { id }).catch(() => {});
         await hooks.stopMetronomeIfIdle();
+    }
+}
+
+// Nothing to play: flash the selection summary of the cards that were asked
+// to play, so a refusal never looks like a dead button. The rest timer is
+// per element, so a second click restarts the animation.
+const EMPTY_SELECTION_FLASH_MS = 900;
+function flashEmptySelection(ids) {
+    for (const id of ids) {
+        const zonesVal = synthElementById(id)?.querySelector('.zones-val');
+        if (!zonesVal) continue;
+        zonesVal.classList.remove('flash');
+        void zonesVal.offsetWidth; // restart the CSS animation
+        zonesVal.classList.add('flash');
+        clearTimeout(zonesVal._flashTimer);
+        zonesVal._flashTimer = setTimeout(
+            () => zonesVal.classList.remove('flash'), EMPTY_SELECTION_FLASH_MS);
     }
 }
 
