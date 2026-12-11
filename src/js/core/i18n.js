@@ -17,8 +17,10 @@ const FALLBACK_LOCALE = 'en';
 let currentLocale = FALLBACK_LOCALE;
 let dictionaries = {}; // code -> flattened dictionary { "a.b.c": "value" }
 
-// Flattens a nested object into dot-separated keys: { a: { b: "x" } } -> { "a.b": "x" }
-function flatten(obj, prefix = '', out = {}) {
+// Flattens a nested object into dot-separated keys: { a: { b: "x" } } -> { "a.b": "x" }.
+// Arrays are kept as leaves (a list is a value, not a namespace). Pure,
+// exported for unit tests.
+export function flatten(obj, prefix = '', out = {}) {
     for (const [key, value] of Object.entries(obj)) {
         const fullKey = prefix ? `${prefix}.${key}` : key;
         if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -91,18 +93,30 @@ export function getLocale() {
     return currentLocale;
 }
 
-/// Translates a dot-separated key, interpolating {param} placeholders from
-/// the params object. Falls back to English, then to the key itself if
-/// nothing is found (so a missing translation is still visible/debuggable).
-export function t(key, params = {}) {
-    const dict = dictionaries[currentLocale] || {};
-    const fallbackDict = dictionaries[FALLBACK_LOCALE] || {};
-    let template = dict[key] ?? fallbackDict[key] ?? key;
+/// Translates dot-separated `key` against a flattened dictionary, falling back
+/// to the fallback dictionary, then to the key itself (so a missing
+/// translation stays visible and debuggable). `{param}` placeholders are
+/// interpolated from `params`. Pure, exported for unit tests; `t()` below
+/// binds it to the dictionaries loaded for the active locale.
+export function translate(dict, fallbackDict, key, params = {}) {
+    let template = dict?.[key] ?? fallbackDict?.[key] ?? key;
 
     for (const [paramKey, value] of Object.entries(params)) {
         template = template.replaceAll(`{${paramKey}}`, String(value));
     }
     return template;
+}
+
+/// Translates a dot-separated key, interpolating {param} placeholders from
+/// the params object. Falls back to English, then to the key itself if
+/// nothing is found (so a missing translation is still visible/debuggable).
+export function t(key, params = {}) {
+    return translate(
+        dictionaries[currentLocale] || {},
+        dictionaries[FALLBACK_LOCALE] || {},
+        key,
+        params,
+    );
 }
 
 /// Applies translations to all static elements marked with data-i18n
