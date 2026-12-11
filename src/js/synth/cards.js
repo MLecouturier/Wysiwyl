@@ -79,8 +79,6 @@ document.addEventListener('click', (e) => {
 // here so it survives tab drags and id renumbering.
 let activeSynthId = null;
 
-export const getActiveSynthId = () => activeSynthId;
-
 // Measure accent: the four discrete levels of the backend's AccentLevel
 // enum, cycled by clicking a step. One step per beat unit of the global
 // time signature; the grid is rebuilt whenever the signature changes.
@@ -271,7 +269,7 @@ const readingDirectionOptions = READING_DIRECTIONS.map(d =>
 // Reflects the synth's channel volume on its tab: the bottom bar's scale
 // follows the volume, expressed as a 0–1 ratio of the MIDI range 0–127 (see
 // .synth-tab-volume-bar: the bar is scaled with a transform, not resized).
-export function setTabVolumeBar(tab, volume) {
+function setTabVolumeBar(tab, volume) {
     const v = Math.max(0, Math.min(127, volume));
     tab?.style.setProperty('--synth-volume', (v / 127).toFixed(4));
 }
@@ -500,7 +498,7 @@ export function applySynthConfig(el, cfg) {
 
 // One bass/medium/treble filter group: used four times per card
 // (monophonic note + each of the three polyphonic voices)
-export function noteRangeGroup() {
+function noteRangeGroup() {
     return getTemplate('synth-note-range');
 }
 
@@ -511,7 +509,7 @@ export function noteRangeGroup() {
 // backend is told — on both sides of the UI/backend boundary. A missing
 // `desired` (a fresh card with no explicit choice) keeps the first port
 // without pushing anything.
-export function populateMidiPortSelect(el, desired) {
+function populateMidiPortSelect(el, desired) {
     const select = el.querySelector('.synth-midi-port');
     if (!select) return;
     invoke('list_midi_ports').then(ports => {
@@ -1462,14 +1460,14 @@ export function updateAllSynthZones() {
 // Anchors the hue-shift slider's gradient on its thumb: the gradient is
 // rotated by (360 - shift) so the red (0°) always sits at the handle's
 // position and the other hues follow in circle order.
-export function anchorHueGradient(input, hueShift) {
+function anchorHueGradient(input, hueShift) {
     input.style.setProperty('--hue-rot', `${(360 - Number(hueShift) % 360) % 360}deg`);
 }
 
 // The id is read from the DOM at event time (not captured at creation),
 // so the listeners survive the id renumbering that follows the display
 // order (see renumberSynthIds).
-export function initVelocityRange(el) {
+function initVelocityRange(el) {
     const minInput = el.querySelector('.velocity-min');
     const maxInput = el.querySelector('.velocity-max');
     const minVal   = el.querySelector('.velocity-min-val');
@@ -1720,7 +1718,7 @@ export async function startSynthsPlayback(ids) {
 // quantization). The synth is started BEFORE the metronome is ensured: when
 // nothing plays yet, the armed synth is in place before the metronome's
 // first wake, so the launch lands on beat 1.
-export async function startSynthPlayback(id, el) {
+async function startSynthPlayback(id, el) {
     await startSynthsPlayback([id]);
 }
 
@@ -1751,7 +1749,7 @@ export async function stopSynthPlayback(id, el) {
 // the view (smooth scroll) — the clicked tab's synth then reads as the
 // current head of the stack. No-op when the card is already fully
 // visible.
-export function scrollSynthCardIntoView(el) {
+function scrollSynthCardIntoView(el) {
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const view = synthDevices.getBoundingClientRect();
@@ -1761,7 +1759,7 @@ export function scrollSynthCardIntoView(el) {
     synthDevices.scrollBy({ top: topInView, behavior: 'smooth' });
 }
 
-export function initTabDrag(tab, el) {
+function initTabDrag(tab, el) {
     const handle = tab.querySelector('.synth-tab-drag-handle');
 
     let drag = null; // { pointerId, grabOffset } while dragging
@@ -1936,7 +1934,7 @@ const SYNTH_REMOVE_CONFIRM_DELAY_MS = 3000;
 let armedSynthRemoveBtn = null;
 let armedSynthRemoveTimer = null;
 
-export function resetSynthRemoveConfirm() {
+function resetSynthRemoveConfirm() {
     if (armedSynthRemoveTimer) {
         clearTimeout(armedSynthRemoveTimer);
         armedSynthRemoveTimer = null;
@@ -1959,7 +1957,7 @@ export function cancelTransientTools() {
     resetSynthRemoveConfirm();
 }
 
-export async function onSynthRemoveClick(id, el) {
+async function onSynthRemoveClick(id, el) {
     const btn = el.querySelector('.synth-remove');
 
     // First click: arm the confirmation (red state) and wait up to 3 s.

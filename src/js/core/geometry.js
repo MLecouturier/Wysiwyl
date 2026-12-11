@@ -215,8 +215,8 @@ export function computeLayout(viewW, viewH, gridW, gridH) {
 // mirrors the main viewer's zoom/pan) render through these helpers. All
 // pure, unit-tested.
 
-export const MIN_ZOOM = 1;
-export const MAX_ZOOM = 40;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 40;
 
 // Clamps a magnification factor into the supported range.
 export function clampZoom(zoom) {

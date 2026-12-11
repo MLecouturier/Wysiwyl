@@ -88,9 +88,6 @@ export function closeModal(overlay) {
     }
 }
 
-/// True while at least one modal is open.
-export const isAnyModalOpen = () => stack.length > 0;
-
 // The modal scope blocks every global shortcut; this single binding cancels
 // the topmost modal on Escape.
 registerShortcut({

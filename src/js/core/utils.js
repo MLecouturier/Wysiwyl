@@ -78,8 +78,8 @@ export const MIN_CELLS = 2;
 
 // Position 0 = off; positions 1..SLIDER_STEPS map linearly from
 // POSTERIZE_MAX_LEVELS levels (left) down to POSTERIZE_MIN_LEVELS (right).
-export const POSTERIZE_MIN_LEVELS = 2;
-export const POSTERIZE_MAX_LEVELS = 64;
+const POSTERIZE_MIN_LEVELS = 2;
+const POSTERIZE_MAX_LEVELS = 64;
 
 // ---------- Logarithmic column scale ----------
 export function sliderToCells(v, maxCells) {
@@ -230,8 +230,8 @@ export function tempoRatioOption(ratio) {
 }
 
 // ---------- BPM ----------
-export const BPM_MIN = 20;
-export const BPM_MAX = 300;
+const BPM_MIN = 20;
+const BPM_MAX = 300;
 
 // Clamps a tempo to the metronome's range as a whole number (the backend
 // takes an integer BPM: a typed "120.5" must not fail the IPC call).

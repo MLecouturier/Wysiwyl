@@ -153,7 +153,7 @@ function syncCursor() {
     else if (panCursor) applyPanCursor('');
 }
 
-export function startPan(clientX, clientY) {
+function startPan(clientX, clientY) {
     panning = true;
     panStart = {
         x: clientX,
@@ -164,7 +164,7 @@ export function startPan(clientX, clientY) {
     syncCursor();
 }
 
-export function movePan(clientX, clientY) {
+function movePan(clientX, clientY) {
     if (!panning || !panStart) return;
     const layout = getImageLayout();
     if (!layout) return;
@@ -175,7 +175,7 @@ export function movePan(clientX, clientY) {
     applyZoomState({ zoom: viewer.zoom, centerX: c.x, centerY: c.y });
 }
 
-export function endPan() {
+function endPan() {
     if (!panning) return;
     panning = false;
     panStart = null;

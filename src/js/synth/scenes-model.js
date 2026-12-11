@@ -51,7 +51,7 @@ export function isEmptyScene(scene) {
     return !scene || !Array.isArray(scene.synthIds) || scene.synthIds.length === 0;
 }
 
-export function hasEmptyScene(scenes) {
+function hasEmptyScene(scenes) {
     return scenes.some(isEmptyScene);
 }
 

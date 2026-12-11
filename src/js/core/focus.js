@@ -60,7 +60,7 @@ export function digitConsumed(el) {
 /// Moves focus back to the image viewer (the app's neutral resting place),
 /// so global shortcuts keep working after a pointer click. The container
 /// carries tabindex="-1" in index.html to be programmatically focusable.
-export function restoreFocusToViewer() {
+function restoreFocusToViewer() {
     const target = document.querySelector('#image-viewer-container');
     if (target && typeof target.focus === 'function') {
         target.focus({ preventScroll: true });

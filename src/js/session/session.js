@@ -178,8 +178,6 @@ export function createSessionState({
         });
     }
 
-    const isModalOpen = () => !unsavedModal.classList.contains('hidden');
-
     // Destroys the projection mirror, then closes the main window. The
     // mirror is bypassed directly (its close-requested handler would
     // needlessly report back to a dying window).
@@ -262,7 +260,6 @@ export function createSessionState({
         canSave,
         beginRestore: () => { suppress = true; },
         endRestore: () => { suppress = false; },
-        isModalOpen,
         showModal,
         hideModal,
         confirmDiscard,

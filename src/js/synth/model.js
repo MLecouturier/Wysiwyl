@@ -555,7 +555,7 @@ export function applySynthInfoCollapsed(el) {
     }
 }
 
-export function applyAllSynthInfoCollapsed() {
+function applyAllSynthInfoCollapsed() {
     document.querySelectorAll('.synth-block').forEach(applySynthInfoCollapsed);
 }
 
@@ -575,7 +575,7 @@ export function synthElementById(id) {
     return document.querySelector(`.synth-block[data-synth-id="${id}"]`);
 }
 
-export function synthTabById(id) {
+function synthTabById(id) {
     return document.querySelector(`.synth-tab[data-synth-id="${id}"]`);
 }
 

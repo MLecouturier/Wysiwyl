@@ -239,7 +239,7 @@ export function drawSynthPixel(synthId, cursor, muted, w = viewer.gridW, h = vie
     appEvents.emit('cursors-changed');
 }
 
-export function drawPixelAt(ctx, synthId, cursor, offsetX, offsetY, cellW, cellH, muted, w = viewer.gridW) {
+function drawPixelAt(ctx, synthId, cursor, offsetX, offsetY, cellW, cellH, muted, w = viewer.gridW) {
     const color = synthColors.get(synthId);
     if (!color) return;
     drawCursorCell(ctx, { offsetX, offsetY, cellW, cellH, gridW: w }, { color, cursor, muted });
@@ -606,7 +606,7 @@ function modeSymbolHtml(kind) {
 // among synths), but leaves the zone tools untouched. The overlay becomes
 // interactive so it receives the mousemove events, without changing the
 // cursor.
-export function startGridNoteInfo(id, el, btn) {
+function startGridNoteInfo(id, el, btn) {
     if (gridNoteState.id !== null && gridNoteState.id !== id) cancelGridNoteInfo();
     gridNoteState.id = id;
     gridNoteState.el = el;
@@ -778,7 +778,7 @@ export function imagePointFromClient(clientX, clientY) {
 }
 
 // Even-odd point-in-polygon test on the closed shape.
-export function pointInPolygon(px, py, poly) {
+function pointInPolygon(px, py, poly) {
     let inside = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
         const xi = poly[i].x, yi = poly[i].y;
@@ -794,7 +794,7 @@ export function pointInPolygon(px, py, poly) {
 // Cells whose center the segment (x0,y0)→(x1,y1) passes through, added
 // to `out` as "col,row" keys (Bresenham over cell centers' grid, so the
 // traced boundary counts as enclosed).
-export function addSegmentCells(x0, y0, x1, y1, out) {
+function addSegmentCells(x0, y0, x1, y1, out) {
     x0 = Math.floor(x0); y0 = Math.floor(y0);
     x1 = Math.floor(x1); y1 = Math.floor(y1);
     const dx = Math.abs(x1 - x0);
@@ -822,7 +822,7 @@ export function addSegmentCells(x0, y0, x1, y1, out) {
 //   with a dashed white outline over every affected cell.
 // Only the cells that actually change are shown (intersection with the
 // current selection / silences), never the whole traced polygon.
-export function drawLassoPreview() {
+function drawLassoPreview() {
     if (!zoneState.lasso || zoneState.lasso.points.length < 1) return;
     const layout = getImageLayout();
     if (!layout) return;
@@ -890,7 +890,7 @@ export function scheduleLassoPreview() {
 // Computes every pixel enclosed by the lasso polygon: polygon interior
 // (cell centers) ∪ boundary cells (Bresenham), including the closing line
 // from the release point back to the start. Returned as "col,row" keys.
-export function lassoEnclosedCells(points, start) {
+function lassoEnclosedCells(points, start) {
     // Closed polygon in continuous coordinates; the closing segment is
     // the straight line back to the start cell's center.
     const poly = points.slice();
@@ -1013,7 +1013,7 @@ export function wandGlobalCells(startCell, tolerance) {
 
 // Dispatches to the adjacent (flood fill) or non-adjacent (whole image)
 // magic-wand selection.
-export function wandCells(startCell, tolerance, adjacent) {
+function wandCells(startCell, tolerance, adjacent) {
     return adjacent
         ? wandFloodCells(startCell, tolerance)
         : wandGlobalCells(startCell, tolerance);

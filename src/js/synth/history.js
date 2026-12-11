@@ -14,7 +14,7 @@ import { zonesEqual } from '../core/geometry.js';
 import { synthHighlights } from '../core/state.js';
 
 // Undo depth (number of steps kept).
-export const HISTORY_LIMIT = 25;
+const HISTORY_LIMIT = 25;
 
 // Pure, DOM-free stack of opaque states — kept separate so it can be unit
 // tested without the synth registry. `states[index]` is the current state;

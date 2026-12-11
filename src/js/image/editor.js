@@ -76,7 +76,7 @@ const DEFAULT_DITHER_STRENGTH = 100;
 // drive it without a large accessor surface.
 export const cropState = { mode: false, rect: null, drag: null, ratio: null };
 
-export function currentGridWidth() {
+function currentGridWidth() {
   return sliderToCells(Number(gridSlider.value), viewer.origWidth);
 }
 
@@ -99,11 +99,11 @@ function modulatedInt(el, targetId) {
   return Math.round(modulatedValue(el, targetId));
 }
 
-export function isDitherActive() {
+function isDitherActive() {
   return ditherBtn.classList.contains('active');
 }
 
-export function buildParams() {
+function buildParams() {
   const dither = isDitherActive();
   const posterizeSlider = modulatedValue(posterize, 'posterize');
   const simplifySlider = modulatedValue(simplify, 'simplify');
@@ -174,7 +174,7 @@ function invertSharedSliders(on) {
 }
 
 // ---------- Display ----------
-export function paintPreviewCanvas(pixels) {
+function paintPreviewCanvas(pixels) {
     if (previewCanvas.width !== pixels.width) previewCanvas.width = pixels.width;
     if (previewCanvas.height !== pixels.height) previewCanvas.height = pixels.height;
     previewCanvas.getContext('2d').putImageData(
@@ -318,7 +318,7 @@ export async function refresh(light = false) {
 }
 
 let debounceId = null;
-export function scheduleRefresh(delay = 60) {
+function scheduleRefresh(delay = 60) {
   clearTimeout(debounceId);
   debounceId = setTimeout(refresh, delay);
 }
@@ -352,7 +352,7 @@ export async function startDocumentFromImage(result) {
 // ---------- Image shape tools (rotate / crop / transform) ----------
 // Every reshape operation resets the synth zones and silences: they are
 // grid coordinates and would no longer match the manipulated image.
-export function resetAllSynthZones() {
+function resetAllSynthZones() {
     synthHighlights.forEach(hi => {
         hi.zones = [];
         hi.muteZones = [];
@@ -367,7 +367,7 @@ export function resetAllSynthZones() {
 }
 
 // Applies a backend reshape result (new original) to the frontend state
-export async function applyReshapedImage(result) {
+async function applyReshapedImage(result) {
     appEvents.emit('session-dirty');
     viewer.origWidth   = result.orig_width;
     viewer.origHeight  = result.orig_height;
@@ -397,9 +397,9 @@ rotateBtn.addEventListener('click', async () => {
 });
 
 // ---------- Crop ----------
-export const cropBar          = document.querySelector('#crop-bar');
-export const cropApplyBtn     = document.querySelector('#crop-apply-btn');
-export const cropCancelBtn    = document.querySelector('#crop-cancel-btn');
+const cropBar         = document.querySelector('#crop-bar');
+export const cropApplyBtn = document.querySelector('#crop-apply-btn');
+const cropCancelBtn   = document.querySelector('#crop-cancel-btn');
 
 
 
@@ -417,7 +417,7 @@ export const CROP_HANDLE_CURSORS = {
 };
 
 // Image bounds in overlay canvas pixels: the frame never leaves them
-export function cropImageBounds() {
+function cropImageBounds() {
     const layout = getImageLayout();
     if (layout) return { x: layout.offsetX, y: layout.offsetY, w: layout.renderW, h: layout.renderH };
     return { x: 0, y: 0, w: pixelOverlay.width, h: pixelOverlay.height };
@@ -603,7 +603,7 @@ export function drawCropOverlay() {
     ctx.restore();
 }
 
-export function enterCropMode() {
+function enterCropMode() {
     if (!viewer.hasImage || cropState.mode) return;
     cancelZonePicking();
     closeTransformPanel();
@@ -640,10 +640,10 @@ cropBtn.addEventListener('click', () => cropState.mode ? exitCropMode() : enterC
 cropCancelBtn.addEventListener('click', exitCropMode);
 
 // ---------- Crop: forced aspect ratio ----------
-export const cropRatioGroup = document.querySelector('#crop-ratio-group');
+const cropRatioGroup = document.querySelector('#crop-ratio-group');
 
 // "1", "4/3", "16/9"... -> number (w/h); "" -> null (free form)
-export function parseCropRatio(str) {
+function parseCropRatio(str) {
     if (!str) return null;
     const m = str.match(/^(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/);
     if (!m) return null;
@@ -686,22 +686,22 @@ cropApplyBtn.addEventListener('click', async () => {
 });
 
 // ---------- Transform (fine rotation + perspective) ----------
-export const transformPanel          = document.querySelector('#transform-panel');
-export const transformApplyBtn       = document.querySelector('#transform-apply-btn');
-export const transformCancelBtn      = document.querySelector('#transform-cancel-btn');
-export const transformRotation       = document.querySelector('#transform-rotation');
-export const transformRotationValue  = document.querySelector('#transform-rotation-value');
-export const transformPerspV         = document.querySelector('#transform-persp-v');
-export const transformPerspVValue    = document.querySelector('#transform-persp-v-value');
-export const transformPerspH         = document.querySelector('#transform-persp-h');
-export const transformPerspHValue    = document.querySelector('#transform-persp-h-value');
-export const transformGridBtn        = document.querySelector('#transform-grid-btn');
+const transformPanel         = document.querySelector('#transform-panel');
+export const transformApplyBtn = document.querySelector('#transform-apply-btn');
+const transformCancelBtn     = document.querySelector('#transform-cancel-btn');
+const transformRotation      = document.querySelector('#transform-rotation');
+const transformRotationValue = document.querySelector('#transform-rotation-value');
+const transformPerspV        = document.querySelector('#transform-persp-v');
+const transformPerspVValue   = document.querySelector('#transform-persp-v-value');
+const transformPerspH        = document.querySelector('#transform-persp-h');
+const transformPerspHValue   = document.querySelector('#transform-persp-h-value');
+const transformGridBtn       = document.querySelector('#transform-grid-btn');
 
 let transformActive = false;
 let transformDebounceId = null;
 let transformRequestToken = 0;     // discards stale preview responses
 
-export function transformParams() {
+function transformParams() {
     return {
         rotation: Number(transformRotation.value),
         perspective_v: Number(transformPerspV.value) / 100,
@@ -709,7 +709,7 @@ export function transformParams() {
     };
 }
 
-export function isTransformPending() {
+function isTransformPending() {
     const p = transformParams();
     return p.rotation !== 0 || p.perspective_v !== 0 || p.perspective_h !== 0;
 }
@@ -719,7 +719,7 @@ export function isTransformPending() {
 // the transform preview while the panel is open (its canvas changes size
 // with the rotation/perspective), the processed grid otherwise. Follows
 // the viewer zoom like the rest of the overlays.
-export function getDisplayedImageLayout() {
+function getDisplayedImageLayout() {
     const vw = pixelOverlay.width;
     const vh = pixelOverlay.height;
     const pixels = viewer.transformPreviewPixels ?? viewer.processedPixels;
@@ -735,7 +735,7 @@ export function getDisplayedImageLayout() {
 // the image, so it can be used as an alignment reference.
 const TRANSFORM_GRID_DIVISIONS = 12;
 
-export function drawTransformGrid() {
+function drawTransformGrid() {
     const layout = getDisplayedImageLayout();
     if (!layout) return;
     const { offsetX, offsetY, renderW, renderH } = layout;
@@ -787,19 +787,19 @@ export function redrawTransformOverlay() {
     if (transformGridBtn.classList.contains('active')) drawTransformGrid();
 }
 
-export function syncTransformLabels() {
+function syncTransformLabels() {
     transformRotationValue.textContent = `${Number(transformRotation.value).toFixed(1)}°`;
     transformPerspVValue.textContent = Number(transformPerspV.value);
     transformPerspHValue.textContent = Number(transformPerspH.value);
     transformApplyBtn.disabled = !isTransformPending();
 }
 
-export function scheduleTransformPreview(delay = 150) {
+function scheduleTransformPreview(delay = 150) {
     clearTimeout(transformDebounceId);
     transformDebounceId = setTimeout(requestTransformPreview, delay);
 }
 
-export async function requestTransformPreview() {
+async function requestTransformPreview() {
     if (!transformActive) return;
     // No adjustment: show the original as-is (no backend round trip)
     if (!isTransformPending()) {
@@ -822,7 +822,7 @@ export async function requestTransformPreview() {
     }
 }
 
-export function openTransformPanel() {
+function openTransformPanel() {
     if (!viewer.hasImage || transformActive) return;
     cancelZonePicking();
     exitCropMode();
@@ -947,7 +947,7 @@ ditherBtn.addEventListener('click', () => {
 // Puts every image adjustment (and the LFOs) back to its default value.
 // Shared with the "new document" path (main.js/startDocumentFromImage) so
 // opening an image starts from the same defaults as the Reset button.
-export function resetImageAdjustments() {
+function resetImageAdjustments() {
   gridSlider.value  = SLIDER_STEPS;
   contrast.value    = 0;
   brightness.value  = 0;
@@ -1080,8 +1080,6 @@ showOriginalBtn.addEventListener('click', () => {
     showOriginalBtn.classList.toggle('active');
     updatePreviewSrc();
 });
-// Whether the crop frame is armed (global shortcuts, ResizeObserver).
-export const isCropActive = () => cropState.mode;
 // Whether the transform panel is open (ResizeObserver, global shortcuts).
 export const isTransformActive = () => transformActive;
 
