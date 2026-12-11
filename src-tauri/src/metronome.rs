@@ -2525,15 +2525,17 @@ fn wake_period_ns(bpm: u32) -> u64 {
 /// Absolute-deadline pacer: wakes are scheduled on a fixed timeline
 /// (`next += period`) instead of sleeping a fixed duration after the work,
 /// so the processing time of a wake (locks, MIDI, events) is absorbed
-/// instead of accumulating into a tempo drift. A wake that falls more than
-/// `MAX_LATE_WAKES` behind (system sleep, heavy load) re-anchors on the
-/// present rather than firing a burst of catch-up steps.
+/// instead of accumulating into a tempo drift.
+///
+/// A late wake keeps that timeline. At most one wake slot is replayed
+/// back-to-back (a short hiccup is absorbed without drifting): the wake jumps
+/// to the last slot that is due and the slots that elapsed before it are
+/// skipped and reported, so the caller advances its musical position by as
+/// many wakes — the bar grid then stays on real time instead of either
+/// sliding silently or firing a burst of catch-up steps.
 struct Pacer {
     next: Instant,
 }
-
-/// A pacer this many wakes late re-anchors instead of catching up.
-const MAX_LATE_WAKES: u32 = 4;
 
 impl Pacer {
     fn new() -> Self {
@@ -2548,20 +2550,33 @@ impl Pacer {
         self.next = Instant::now();
     }
 
-    /// Advances the timeline by `period` and returns the deadline to wait
-    /// for. `now` is passed in so the policy is testable.
-    fn advance(&mut self, period: Duration, now: Instant) -> Instant {
+    /// Advances the timeline by `period` and returns the deadline to wait for,
+    /// plus the number of wake slots that elapsed without being replayed
+    /// (`0` in the nominal case). `now` is passed in so the policy is
+    /// testable.
+    fn advance(&mut self, period: Duration, now: Instant) -> (Instant, u64) {
         self.next += period;
-        if now > self.next + period * MAX_LATE_WAKES {
-            self.next = now;
+        if now <= self.next {
+            return (self.next, 0);
         }
-        self.next
+        // Late: the deadline has already passed. The timeline is kept (a short
+        // hiccup is absorbed exactly, with no drift), and the wake jumps to the
+        // last slot that is due now, so exactly one wake runs at once instead
+        // of a burst. The slots in between elapsed without being played: they
+        // are reported, so the caller moves its musical position with them and
+        // the bar grid stays on real time.
+        let period_ns = period.as_nanos().max(1);
+        let skipped = (now.saturating_duration_since(self.next).as_nanos() / period_ns) as u64;
+        self.next += Duration::from_nanos((skipped as u128 * period_ns) as u64);
+        (self.next, skipped)
     }
 
-    /// Advances by `period` and sleeps until the new deadline.
-    fn wait(&mut self, period: Duration) {
-        let deadline = self.advance(period, Instant::now());
+    /// Advances by `period` and sleeps until the new deadline, returning the
+    /// number of skipped wake slots (see [`Pacer::advance`]).
+    fn wait(&mut self, period: Duration) -> u64 {
+        let (deadline, skipped) = self.advance(period, Instant::now());
         sleep_until(deadline);
+        skipped
     }
 }
 
@@ -3108,12 +3123,14 @@ fn run_metronome(
             // 24 pulses per quarter note = PULSES_PER_WAKE per wake, on the
             // absolute timeline: one sent with the wake body (above), the
             // other halfway. The BPM is re-read on every pulse so tempo
-            // changes apply live.
+            // changes apply live. The two halves are half-wake slots: the
+            // slots skipped by a stall convert back to whole wakes.
             let half = Duration::from_nanos(wake_period_ns(bpm.load(Ordering::Relaxed)) / 2);
-            pacer.wait(half);
+            let mut skipped_halves = pacer.wait(half);
             midi::broadcast_realtime(app, midi::MIDI_CLOCK);
             let half = Duration::from_nanos(wake_period_ns(bpm.load(Ordering::Relaxed)) / 2);
-            pacer.wait(half);
+            skipped_halves += pacer.wait(half);
+            wake = wake.wrapping_add(skipped_halves / 2);
         } else if clock_mode {
             let collected = wait_for_wake_pulse(clock, &alive, &mut wake);
             if !alive() {
@@ -3159,9 +3176,13 @@ fn run_metronome(
                 }
             }
         } else {
-            pacer.wait(Duration::from_nanos(wake_period_ns(
+            // A stall that skipped wake slots moves the musical position with
+            // the real time, so the bar grid (accent, boundaries) stays on the
+            // master clock instead of sliding silently.
+            let skipped = pacer.wait(Duration::from_nanos(wake_period_ns(
                 bpm.load(Ordering::Relaxed),
             )));
+            wake = wake.wrapping_add(skipped);
 
             // Opportunistic engagement (Auto and Input modes: in Input mode
             // the pulses of non-selected ports are already filtered out by
@@ -4817,25 +4838,62 @@ mod tests {
         let mut now = start;
         for n in 1..=1_000u32 {
             now += Duration::from_millis(30); // the wake's processing time
-            let deadline = pacer.advance(period, now);
+            let (deadline, skipped) = pacer.advance(period, now);
             assert_eq!(deadline, start + period * n);
+            assert_eq!(skipped, 0);
             now = deadline; // slept until the deadline
         }
     }
 
     #[test]
-    fn pacer_reanchors_instead_of_bursting_after_a_long_stall() {
+    fn pacer_absorbs_a_short_lateness_without_skipping_a_slot() {
         let start = Instant::now();
         let mut pacer = Pacer { next: start };
         let period = Duration::from_millis(40);
-        // A small lateness is caught up (the grid is kept)...
-        let deadline = pacer.advance(period, start + Duration::from_millis(100));
+        // 5 ms late: the wake runs at once and the grid is untouched
+        let now = start + Duration::from_millis(45);
+        let (deadline, skipped) = pacer.advance(period, now);
         assert_eq!(deadline, start + period);
-        // ...but a stall of many wakes (system sleep) re-anchors on now,
-        // instead of firing a burst of catch-up steps
-        let late = start + Duration::from_secs(5);
-        assert_eq!(pacer.advance(period, late), late);
-        assert_eq!(pacer.advance(period, late), late + period);
+        assert!(deadline <= now, "the wake must run at once");
+        assert_eq!(skipped, 0);
+        // ...and the next one is back on the grid, in the future
+        let (deadline, skipped) = pacer.advance(period, now);
+        assert_eq!(deadline, start + 2 * period);
+        assert_eq!(skipped, 0);
+    }
+
+    #[test]
+    fn pacer_skips_the_slots_a_stall_swallowed() {
+        let start = Instant::now();
+        let mut pacer = Pacer { next: start };
+        let period = Duration::from_millis(40);
+        // A 100 ms stall: two slots are due (40 and 80 ms). Only the last one
+        // runs at once — never a burst — and the other is reported as skipped.
+        let now = start + Duration::from_millis(100);
+        let (deadline, skipped) = pacer.advance(period, now);
+        assert_eq!(deadline, start + 2 * period);
+        assert!(deadline <= now, "the wake must run at once, not be queued");
+        assert_eq!(skipped, 1);
+        // The next deadline is in the future again, still on the same grid
+        let (deadline, skipped) = pacer.advance(period, now);
+        assert_eq!(deadline, start + 3 * period);
+        assert!(deadline > now);
+        assert_eq!(skipped, 0);
+    }
+
+    /// A system sleep must not re-anchor the grid on "now": the slots that
+    /// elapsed are skipped and reported, so the caller can move its musical
+    /// position with the real time (the bar grid does not slide silently).
+    #[test]
+    fn pacer_keeps_the_grid_across_a_system_sleep() {
+        let start = Instant::now();
+        let mut pacer = Pacer { next: start };
+        let period = Duration::from_millis(40);
+        let now = start + Duration::from_secs(3_600);
+        let (deadline, skipped) = pacer.advance(period, now);
+        assert_eq!(skipped, 89_999);
+        // 90 000 periods after the anchor: still the original grid
+        assert_eq!(deadline, start + 90_000 * period);
     }
 
     // --- Accumulator ---
@@ -5359,7 +5417,7 @@ mod timing_tests {
             while busy.elapsed() < work {
                 std::hint::spin_loop();
             }
-            pacer.wait(period);
+            let _ = pacer.wait(period);
         }
         let elapsed = start.elapsed();
         let expected = period * wakes;
