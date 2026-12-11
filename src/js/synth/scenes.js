@@ -157,6 +157,30 @@ function exclusiveIdsFor(uid) {
     return sceneExclusiveIds(scene, laterScenes);
 }
 
+// Drops the engaged entries a newer launch made obsolete: a scene whose
+// remaining synths all belong to a later engaged scene is fully superseded,
+// and one whose last owned synth really stopped (its launch is no longer in
+// flight) is over. Bookkeeping only — run before a render so the state read
+// by applySceneState never mutates the map it reads.
+function pruneSupersededScenes(synths) {
+    for (const [uid, info] of [...engagedScenes]) {
+        const scene = sceneByUid(uid);
+        const exclusiveIds = scene ? exclusiveIdsFor(uid) : [];
+        if (!scene || exclusiveIds.length === 0) {
+            engagedScenes.delete(uid);
+            continue;
+        }
+        if (sceneEngagedPhase(scene, synths, exclusiveIds) !== 'idle') {
+            info.seenActive = true;
+            continue;
+        }
+        // Idle: either the launch is still in flight (its synth-state events
+        // have not reached the cards yet — keep the armed highlight) or the
+        // scene is really over.
+        if (info.seenActive) engagedScenes.delete(uid);
+    }
+}
+
 // Reflects the scene's playback state on its row and Play/Stop button, like
 // the synth play buttons: red pause while the scene plays, amber while its
 // launch is armed, green play when idle. A launched scene stays highlighted
@@ -167,23 +191,10 @@ function applySceneState(row, scene, synths) {
     const info = engagedScenes.get(scene.uid);
     if (info) {
         const exclusiveIds = exclusiveIdsFor(scene.uid);
-        if (exclusiveIds.length === 0) {
-            // Fully superseded: the remaining active synths are played by a
-            // newer scene, so this one is no longer the current combination.
-            engagedScenes.delete(scene.uid);
-        } else {
+        if (exclusiveIds.length > 0) {
             const phase = sceneEngagedPhase(scene, synths, exclusiveIds);
-            if (phase !== 'idle') {
-                info.seenActive = true;
-                state = phase;
-            } else if (!info.seenActive) {
-                // The launch is still in flight: its synth-state events have
-                // not reached the cards yet. Keep the armed highlight until
-                // they do.
-                state = 'armed';
-            } else {
-                engagedScenes.delete(scene.uid);
-            }
+            if (phase !== 'idle') state = phase;
+            else if (!info.seenActive) state = 'armed'; // launch still in flight
         }
     }
 
@@ -211,6 +222,7 @@ function refreshSceneStates() {
     if (!scenesList) return;
     pruneEngagedScenes();
     const synths = synthEntries();
+    pruneSupersededScenes(synths);
     scenesList.querySelectorAll('.scene-row').forEach(row => {
         if (row._scene) applySceneState(row, row._scene, synths);
     });
@@ -279,6 +291,7 @@ function renderScenes() {
     if (!scenesList) return;
     pruneEngagedScenes();
     const synths = synthEntries();
+    pruneSupersededScenes(synths);
     scenesList.replaceChildren(...scenes.map((scene, index) => createSceneRow(scene, index, synths)));
 }
 
