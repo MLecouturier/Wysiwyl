@@ -162,6 +162,116 @@ test('every event emitted by the backend is listened to by the frontend', () => 
     }
 });
 
+test('every frontend listener targets an event some window actually emits', () => {
+    // Both directions matter: the mirror events are emitted by the main window
+    // (not by Rust), so a listener left behind by a rename would otherwise go
+    // unnoticed — it would simply never fire.
+    const emitted = new Set();
+    for (const file of rustFiles) {
+        for (const m of read(file).matchAll(/\.emit\(\s*"([\w:-]+)"/g)) emitted.add(m[1]);
+    }
+    for (const file of jsFiles) {
+        for (const m of read(file).matchAll(/\bemit\(\s*'([\w:-]+)'/g)) emitted.add(m[1]);
+    }
+    assert.ok(emitted.size >= 15);
+    for (const file of jsFiles) {
+        for (const m of read(file).matchAll(/listen\(\s*'([\w:-]+)'/g)) {
+            assert.ok(emitted.has(m[1]), `${file}: listen('${m[1]}') has no emitter`);
+        }
+    }
+});
+
+// Payload contract of the events the frontend consumes: the Rust struct
+// serialized as the payload and the fields the JS relies on. A rename on
+// either side must fail here, so update the two together (serde keeps the
+// Rust field names: snake_case).
+const EVENT_PAYLOADS = {
+    'config-reloaded': {
+        struct: 'AppConfig',
+        keys: ['default_bpm', 'time_signature', 'synth_colors', 'note_range_bounds',
+            'scales', 'wheel_trackpad_threshold', 'cursor_lead_ms', 'undo_depth'],
+    },
+    'midi-ports-changed': { struct: null, keys: [] }, // unit payload (): only a wake-up
+    'midi-program': { struct: 'ProgramEvent', keys: ['port', 'channel', 'program'] },
+    'midi-volume': { struct: 'VolumeEvent', keys: ['port', 'channel', 'volume'] },
+    'metronome-sync': { struct: 'MetronomeSync', keys: ['synced', 'bpm'] },
+    'metronome-tick': {
+        struct: 'MetronomeBeat',
+        keys: ['seq', 'beat_in_bar', 'beats_per_bar'],
+    },
+    'metronome-upcoming': {
+        struct: 'MetronomeUpcoming',
+        keys: ['seq', 'beat_in_bar', 'beats_per_bar', 'due_at_ms', 'step_ms'],
+    },
+    'synth-pixel-tick': {
+        struct: 'PixelTick',
+        keys: ['id', 'cursor', 'w', 'h', 'r', 'g', 'b', 'velocity', 'muted',
+            'mode', 'note', 'voices', 'pattern_step'],
+    },
+    'synth-pixel-upcoming': {
+        struct: 'PixelUpcoming',
+        keys: ['id', 'cursor', 'w', 'h', 'due_at_ms', 'step_ms', 'seq', 'pattern_step'],
+    },
+    'synth-play-pattern': { struct: 'PlayPatternEvent', keys: ['id', 'pattern'] },
+    'synth-play-pattern-step': { struct: 'PlayPatternStep', keys: ['id', 'step'] },
+    'synth-state': { struct: 'SynthStateEvent', keys: ['id', 'state'] },
+    'synth-stopped': { struct: 'SynthStopped', keys: ['id'] },
+};
+
+// `pub` fields of a Rust struct, from its definition.
+function rustStructFields(name) {
+    for (const file of rustFiles) {
+        const src = read(file);
+        const at = src.search(new RegExp(`pub struct ${name}\\b`));
+        if (at < 0) continue;
+        const body = src.slice(at, src.indexOf('\n}', at));
+        return new Set([...body.matchAll(/^\s*pub (\w+):/gm)].map(m => m[1]));
+    }
+    return null;
+}
+
+test('every payload field the frontend reads exists in its Rust struct', () => {
+    for (const [event, { struct, keys }] of Object.entries(EVENT_PAYLOADS)) {
+        if (!struct) {
+            // Unit payload: nothing to read, nothing to check.
+            assert.deepEqual(keys, [], `event '${event}' has keys but no payload struct`);
+            continue;
+        }
+        const fields = rustStructFields(struct);
+        assert.ok(fields, `payload struct ${struct} of event '${event}' not found`);
+        for (const key of keys) {
+            assert.ok(fields.has(key), `event '${event}': ${struct} has no field '${key}'`);
+        }
+    }
+});
+
+test('every payload field named in the contract is actually read by the JS', () => {
+    const sources = jsFiles.map(read).join('\n');
+    for (const [event, { keys }] of Object.entries(EVENT_PAYLOADS)) {
+        for (const key of keys) {
+            assert.ok(
+                new RegExp(`\\b${key}\\b`).test(sources),
+                `event '${event}': no frontend code mentions the payload field '${key}'`,
+            );
+        }
+    }
+});
+
+test('every listened event has a payload contract', () => {
+    const listened = new Set();
+    for (const file of jsFiles) {
+        for (const m of read(file).matchAll(/listen\(\s*'([\w:-]+)'/g)) listened.add(m[1]);
+    }
+    for (const event of listened) {
+        // The mirror:* events travel between the two app windows with a
+        // payload the main window builds itself (both sides are TypeScript-free
+        // JS, covered by the mirror modules) — only the Rust ones are listed.
+        if (event.startsWith('mirror:')) continue;
+        assert.ok(EVENT_PAYLOADS[event], `event '${event}' has no payload contract`);
+    }
+});
+
+
 test('the tempo select only offers ratios the backend keeps exact', () => {
     const card = read('src/templates/synth-card.html');
     const select = card.slice(card.indexOf('class="synth-tempo"'), card.indexOf('</select>', card.indexOf('class="synth-tempo"')));
