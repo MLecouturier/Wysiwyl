@@ -134,7 +134,8 @@ function buildParams() {
 // The two shared sliders change meaning while dithering: Simplification
 // becomes the error Diffusion, Posterization becomes the Niveaux. Their
 // label text, tooltip keys and readouts follow, and the `dither-mode` class
-// lets other modules (the LFO readout) show the matching value scale.
+// lets other modules (the LFO readout, image/lfo.js) show the matching value
+// scale. The class is a JS hook only: it carries no styling of its own.
 function syncDitherModeLabels() {
   const on = isDitherActive();
   controls.classList.toggle('dither-mode', on);

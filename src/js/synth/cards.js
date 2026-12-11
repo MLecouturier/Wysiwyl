@@ -1901,6 +1901,11 @@ function initTabDrag(tab, el) {
 // reassigned 1..N from top to bottom. A synth's id is thus always its
 // position in the stack — the stable number an external MIDI controller
 // will address it by. No-op when the ids already match the display order.
+//
+// Invariant: every structural caller (synth added, removed, reordered,
+// document/session loaded) resets the undo history itself — the early return
+// below deliberately keeps it, so a plain resync cannot wipe a user's undo
+// stack. Do not move that reset here.
 export async function renumberSynthIds() {
     const blocks = Array.from(synthListBody.querySelectorAll('.synth-block'));
     const order = blocks.map(el => Number(el.dataset.synthId));

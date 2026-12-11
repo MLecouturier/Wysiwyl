@@ -114,7 +114,6 @@ function createSceneToggle(scene, sceneIndex, synth) {
     dot.className = 'scene-synth-dot';
     dot.setAttribute('aria-hidden', 'true');
     const label = document.createElement('span');
-    label.className = 'scene-synth-label';
     label.textContent = String(synth.number);
     btn.append(dot, label);
 
