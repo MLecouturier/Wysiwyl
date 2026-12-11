@@ -28,7 +28,8 @@ use crate::state::{
 /// Payload of `synth-pixel-tick`: the state of one played pixel. Mono and
 /// poly shapes coexist — `note`/`raw_note`/`hue` are set in monophonic
 /// mode, `voices` in polyphonic mode, and the irrelevant optionals are
-/// omitted from the JSON.
+/// omitted from the JSON. `hue` is also absent for a pixel that has none at
+/// all (grey, black, white), which the mapping then places mid-range.
 #[derive(Serialize, Clone)]
 pub struct PixelTick {
     pub id: u32,
@@ -171,15 +172,17 @@ fn pixel_luma(r: u8, g: u8, b: u8) -> f32 {
 }
 
 /// Computes the hue of an RGB pixel using the HSL color model, in degrees (0.0–360.0).
-/// For an achromatic pixel (pure gray, r=g=b), the hue is undefined; we return 0.0.
-fn pixel_hue(r: u8, g: u8, b: u8) -> f32 {
+/// An achromatic pixel (pure gray, r=g=b — so black and white too) has no hue
+/// at all: `None` says so instead of pretending it is red, which would make a
+/// grayscale image repeat the lowest note forever (see `mono_note_for`).
+fn pixel_hue(r: u8, g: u8, b: u8) -> Option<f32> {
     let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let delta = max - min;
 
     if delta.abs() < f32::EPSILON {
-        return 0.0; // gray: hue undefined
+        return None; // gray: hue undefined
     }
 
     let hue = if max == r {
@@ -190,11 +193,7 @@ fn pixel_hue(r: u8, g: u8, b: u8) -> f32 {
         60.0 * (((r - g) / delta) + 4.0)
     };
 
-    if hue < 0.0 {
-        hue + 360.0
-    } else {
-        hue
-    }
+    Some(if hue < 0.0 { hue + 360.0 } else { hue })
 }
 
 /// Maps a hue (0–360°) to a MIDI note 0–127.
@@ -235,7 +234,9 @@ fn pixel_saturation(r: u8, g: u8, b: u8) -> f32 {
 ///
 /// Two mappings share these bounds:
 /// - relative (velocity_relative = true): the saturation is rescaled
-///   onto [min, max], so the whole range is used whatever the image;
+///   onto [min, max], so the whole range is used whatever the image — with
+///   [`RELATIVE_VELOCITY_FLOOR`] as its actual floor, a velocity of 1 being
+///   inaudible on most instruments;
 /// - clamp (velocity_relative = false): the velocity is computed on the
 ///   native full range 1–127, then values outside [min, max] are brought
 ///   to the nearest bound (a floor/ceiling filter, no compression).
@@ -247,16 +248,51 @@ fn saturation_to_velocity(
 ) -> u8 {
     let lo = velocity_min.min(126);
     let hi = velocity_max.clamp(lo, 127);
-    let v = if velocity_relative {
-        // Rescale: saturation 0 → min, 255 → max
-        let min = lo as f32;
-        let max = hi as f32;
-        min + (saturation / 255.0) * (max - min)
+    // The relative mapping never squeezes the quietest notes below an audible
+    // velocity: a fully desaturated pixel (grey, black, white) would otherwise
+    // play at velocity 1, i.e. silence on most instruments. A ceiling the user
+    // set below the floor still wins.
+    let floor = lo.max(RELATIVE_VELOCITY_FLOOR).min(hi);
+    let (low, v) = if velocity_relative {
+        // Rescale: saturation 0 → the floor, 255 → max
+        (
+            floor,
+            floor as f32 + (saturation / 255.0) * (hi - floor) as f32,
+        )
     } else {
-        // Native full range, clamped afterwards
-        1.0 + (saturation / 255.0) * 126.0
+        // Native full range, clamped afterwards (the historical behavior: a
+        // window starting at 0 still reaches velocity 1)
+        (lo.max(1), 1.0 + (saturation / 255.0) * 126.0)
     };
-    v.round().clamp(lo.max(1) as f32, hi as f32) as u8
+    v.round().clamp(low as f32, hi as f32) as u8
+}
+
+/// Quietest velocity the relative mapping produces, whatever the configured
+/// minimum: MIDI's velocity 1 is silence on most instruments, and the relative
+/// mode is meant to span "delicate to intense", not "inaudible to intense".
+const RELATIVE_VELOCITY_FLOOR: u8 = 8;
+
+/// Whether a step sounds nothing at all: a pixel silenced by hand (a silence
+/// zone), a fully transparent pixel (there is nothing there to play), or a
+/// chance draw that skipped this pass. The playhead still travels over it.
+fn is_silent(manual_mute: bool, alpha: u8, config: &SynthConfig) -> bool {
+    manual_mute || alpha == 0 || chance_silences(config)
+}
+
+/// Velocity of a pixel: its saturation, faded by its alpha (a half-transparent
+/// pixel is half as present), mapped onto the synth's velocity range and then
+/// scaled by the measure accent.
+fn pixel_velocity(r: u8, g: u8, b: u8, alpha: u8, config: &SynthConfig, accent: u8) -> u8 {
+    let saturation = pixel_saturation(r, g, b) * (alpha as f32 / 255.0);
+    apply_accent(
+        saturation_to_velocity(
+            saturation,
+            config.velocity_min,
+            config.velocity_max,
+            config.velocity_relative,
+        ),
+        accent,
+    )
 }
 
 /// MIDI messages and playback flags of one step's articulation. The caller
@@ -413,8 +449,7 @@ fn plan_monophonic(
     manual_mute: bool,
 ) -> ArticulationPlan {
     let hue = pixel_hue(r, g, b);
-    let shifted_hue = (hue + synth.config.hue_shift as f32) % 360.0;
-    let raw_note = hue_to_midi_note(shifted_hue);
+    let raw_note = hue_to_midi_note(shifted_hue_degrees(synth, hue));
     // Rescale the hue proportionally across the enabled MIDI range filters
     // (the historical mapping), or use the sector mapping: both end with the
     // synth's scale quantization when it is not chromatic.
@@ -453,7 +488,8 @@ fn plan_monophonic(
 
     payload.note = Some(effective_note);
     payload.raw_note = Some(raw_note);
-    payload.hue = Some(hue);
+    // Reported as-is: `None` says the pixel has no hue at all.
+    payload.hue = hue;
     payload.muted = !in_range;
 
     ArticulationPlan {
@@ -1407,15 +1443,11 @@ fn step_synth_once(
     let pixel = image.get_pixel(x, y);
     let (r, g, b, a) = (pixel[0], pixel[1], pixel[2], pixel[3]);
     // Manually silenced pixel (rest): the playhead still travels over it,
-    // it just sounds nothing
+    // it just sounds nothing — like a fully transparent one (see `is_silent`)
     let manual_mute = pixel_in_zones(&synth.mute_zones, x, y);
-    // Chance: on a fresh draw this step may be silenced for this pass only
-    // (re-rolled on every step, so a loop differs from one pass to the next).
-    // It silences the whole step, exactly like a manual rest.
-    let muted = manual_mute || chance_silences(&synth.config);
+    let muted = is_silent(manual_mute, a, &synth.config);
     let luma = pixel_luma(r, g, b);
     let brightness_level = luma_to_level(luma);
-    let saturation = pixel_saturation(r, g, b);
     // Measure accent: the pixel's velocity is scaled by the accent level of
     // the beat it starts on (global time signature + the synth's pattern).
     // Disabled, on a manual step or past the bar's slots, the factor is
@@ -1427,15 +1459,7 @@ fn step_synth_once(
         synth.config.accent_enabled,
         wake,
     );
-    let velocity = apply_accent(
-        saturation_to_velocity(
-            saturation,
-            synth.config.velocity_min,
-            synth.config.velocity_max,
-            synth.config.velocity_relative,
-        ),
-        accent,
-    );
+    let velocity = pixel_velocity(r, g, b, a, &synth.config, accent);
     synth.playback.velocity = velocity;
 
     // Note lengths: when enabled, the pixel's brightness picks a duration
@@ -2133,10 +2157,27 @@ fn sector_note_for(
     }
 }
 
+/// Shifted hue of a pixel, in degrees: `hue` moved by the synth's hue shift.
+/// An achromatic pixel has no hue, and a mapping needs one: it is placed in the
+/// middle of the circle, i.e. in the middle of the tessitura, so a grayscale
+/// image plays a mid-range note instead of repeating the lowest one.
+fn shifted_hue_degrees(synth: &Synth, hue: Option<f32>) -> f32 {
+    let hue = hue.unwrap_or(ACHROMATIC_HUE);
+    (hue + synth.config.hue_shift as f32) % 360.0
+}
+
+/// Hue given to a pixel that has none (see [`shifted_hue_degrees`]).
+const ACHROMATIC_HUE: f32 = 180.0;
+
 /// Monophonic pitch of a raw pixel hue: applies the hue shift, then the
 /// configured mapping (linear by default).
-fn mono_note_for(synth: &Synth, hue: f32, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> u8 {
-    let shifted_hue = (hue + synth.config.hue_shift as f32) % 360.0;
+fn mono_note_for(
+    synth: &Synth,
+    hue: Option<f32>,
+    bounds: &[(u8, u8); 3],
+    toggles: &[bool; 3],
+) -> u8 {
+    let shifted_hue = shifted_hue_degrees(synth, hue);
     match synth.config.note_mapping {
         NoteMapping::Linear => effective_note_for(synth, shifted_hue / 360.0, bounds, toggles),
         NoteMapping::SectorsAscending => {
@@ -4089,6 +4130,79 @@ mod tests {
         }
     }
 
+    /// A pixel with no colour at all (grey, black, white) has no hue: it must
+    /// not fall back on red (hue 0), which made a grayscale image repeat the
+    /// lowest note forever. It plays the middle of the circle, i.e. the middle
+    /// of the tessitura.
+    #[test]
+    fn an_achromatic_pixel_plays_the_middle_of_the_range() {
+        assert_eq!(pixel_hue(128, 128, 128), None);
+        assert_eq!(pixel_hue(0, 0, 0), None);
+        assert_eq!(pixel_hue(255, 255, 255), None);
+        // A coloured pixel still has its hue
+        assert_eq!(pixel_hue(255, 0, 0), Some(0.0));
+
+        let synth = scaled_synth(builtin("major"), 0);
+        let toggles = [false; 3];
+        // Grey = the middle of the hue circle, whatever the hue shift
+        assert_eq!(
+            mono_note_for(&synth, None, &BOUNDS, &toggles),
+            mono_note_for(&synth, Some(ACHROMATIC_HUE), &BOUNDS, &toggles)
+        );
+        // ...which sits in the middle of the tessitura, far above the lowest
+        // note a grayscale image used to repeat
+        let grey = mono_note_for(&synth, None, &BOUNDS, &toggles);
+        let lowest = mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles);
+        assert!(grey > lowest + 24, "grey {grey} vs lowest {lowest}");
+        assert!((56..=72).contains(&grey), "grey landed on {grey}");
+
+        // The raw note reported for the UI is the middle one too
+        assert_eq!(hue_to_midi_note(shifted_hue_degrees(&synth, None)), 64);
+    }
+
+    /// The relative velocity mapping must never produce the inaudible velocity
+    /// 1, which the default window (0–127) gave to every desaturated pixel.
+    #[test]
+    fn the_relative_mapping_stays_audible() {
+        // Default window, fully desaturated pixel: the floor applies
+        assert_eq!(
+            saturation_to_velocity(0.0, 0, 127, true),
+            RELATIVE_VELOCITY_FLOOR
+        );
+        // A minimum the user raised still wins
+        assert_eq!(saturation_to_velocity(0.0, 40, 127, true), 40);
+        // So does a ceiling the user lowered below the floor
+        assert_eq!(saturation_to_velocity(255.0, 0, 4, true), 4);
+        assert_eq!(saturation_to_velocity(0.0, 0, 4, true), 4);
+        // The clamp mode keeps its historical full-range mapping
+        assert_eq!(saturation_to_velocity(0.0, 0, 127, false), 1);
+        assert_eq!(saturation_to_velocity(255.0, 0, 127, false), 127);
+    }
+
+    /// Alpha: a fully transparent pixel is a rest, a partly transparent one
+    /// plays more softly (its saturation fades with it).
+    #[test]
+    fn a_transparent_pixel_is_a_rest_and_fades_the_velocity() {
+        let config = SynthConfig::default();
+        // Opaque and coloured: plays at full velocity
+        let full = pixel_velocity(255, 0, 0, 255, &config, 100);
+        // Half transparent: the half saturation lands in the middle of the range
+        let half = pixel_velocity(255, 0, 0, 128, &config, 100);
+        // Fully transparent: silenced by `is_silent`, and its velocity is the floor
+        let gone = pixel_velocity(255, 0, 0, 0, &config, 100);
+        assert_eq!(full, 127);
+        assert!(
+            half < full && half > gone,
+            "{half} between {gone} and {full}"
+        );
+        assert_eq!(gone, RELATIVE_VELOCITY_FLOOR);
+
+        assert!(!is_silent(false, 255, &config));
+        assert!(!is_silent(false, 1, &config));
+        assert!(is_silent(false, 0, &config));
+        assert!(is_silent(true, 255, &config));
+    }
+
     #[test]
     fn hue_sectors_start_on_the_tonic_and_follow_the_scale() {
         let synth = scaled_synth(builtin("major"), 0);
@@ -4106,7 +4220,7 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         for sector in sectors {
             let hue = ((sector.start + sector.end) / 2.0) as f32;
-            let note = mono_note_for(&synth, hue, &BOUNDS, &[false; 3]);
+            let note = mono_note_for(&synth, Some(hue), &BOUNDS, &[false; 3]);
             assert_eq!(note % 12, sector.pitch_class, "sector centre {hue}°");
         }
 
@@ -4127,16 +4241,16 @@ mod tests {
         // highest octave as the hue rises.
         for i in 0..=299 {
             let hue = i as f32 / 10.0;
-            let note = mono_note_for(&synth, hue, &BOUNDS, &toggles);
+            let note = mono_note_for(&synth, Some(hue), &BOUNDS, &toggles);
             assert_eq!(note % 12, 0, "hue {hue} must stay on C");
         }
-        assert_eq!(mono_note_for(&synth, 0.0, &BOUNDS, &toggles), 0);
-        assert_eq!(mono_note_for(&synth, 15.0, &BOUNDS, &toggles), 60);
-        assert_eq!(mono_note_for(&synth, 29.9, &BOUNDS, &toggles), 120);
+        assert_eq!(mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles), 0);
+        assert_eq!(mono_note_for(&synth, Some(15.0), &BOUNDS, &toggles), 60);
+        assert_eq!(mono_note_for(&synth, Some(29.9), &BOUNDS, &toggles), 120);
 
         // Octaves are monotonic inside the sector.
         let notes: Vec<u8> = (0..=299)
-            .map(|i| mono_note_for(&synth, i as f32 / 10.0, &BOUNDS, &toggles))
+            .map(|i| mono_note_for(&synth, Some(i as f32 / 10.0), &BOUNDS, &toggles))
             .collect();
         for pair in notes.windows(2) {
             assert!(pair[1] >= pair[0], "octaves must ascend: {pair:?}");
@@ -4149,9 +4263,9 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsDescending;
         let toggles = [false; 3];
 
-        assert_eq!(mono_note_for(&synth, 0.0, &BOUNDS, &toggles), 120);
-        assert_eq!(mono_note_for(&synth, 15.0, &BOUNDS, &toggles), 60);
-        assert_eq!(mono_note_for(&synth, 29.9, &BOUNDS, &toggles), 0);
+        assert_eq!(mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles), 120);
+        assert_eq!(mono_note_for(&synth, Some(15.0), &BOUNDS, &toggles), 60);
+        assert_eq!(mono_note_for(&synth, Some(29.9), &BOUNDS, &toggles), 0);
     }
 
     #[test]
@@ -4162,17 +4276,17 @@ mod tests {
         let toggles = [true, false, false];
         let mut synth = scaled_synth(builtin("chromatic"), 0);
         synth.config.note_mapping = NoteMapping::SectorsAscending;
-        assert_eq!(mono_note_for(&synth, 0.0, &bounds, &toggles), 24);
-        assert_eq!(mono_note_for(&synth, 29.9, &bounds, &toggles), 24);
+        assert_eq!(mono_note_for(&synth, Some(0.0), &bounds, &toggles), 24);
+        assert_eq!(mono_note_for(&synth, Some(29.9), &bounds, &toggles), 24);
         synth.config.note_mapping = NoteMapping::SectorsDescending;
-        assert_eq!(mono_note_for(&synth, 0.0, &bounds, &toggles), 24);
-        assert_eq!(mono_note_for(&synth, 29.9, &bounds, &toggles), 24);
+        assert_eq!(mono_note_for(&synth, Some(0.0), &bounds, &toggles), 24);
+        assert_eq!(mono_note_for(&synth, Some(29.9), &bounds, &toggles), 24);
 
         // 45° is in the C# sector, absent from the range: same result as the
         // linear mapping for that hue (the nearest allowed pitch).
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         assert_eq!(
-            mono_note_for(&synth, 45.0, &bounds, &toggles),
+            mono_note_for(&synth, Some(45.0), &bounds, &toggles),
             effective_note_for(&synth, 45.0 / 360.0, &bounds, &toggles),
         );
     }
@@ -4183,13 +4297,13 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         let toggles = [false; 3];
         assert_eq!(
-            mono_note_for(&synth, 360.0, &BOUNDS, &toggles),
-            mono_note_for(&synth, 0.0, &BOUNDS, &toggles),
+            mono_note_for(&synth, Some(360.0), &BOUNDS, &toggles),
+            mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles),
         );
 
         // A 30° shift moves a red pixel into the C# sector.
         synth.config.hue_shift = 30;
-        assert_eq!(mono_note_for(&synth, 0.0, &BOUNDS, &toggles) % 12, 1);
+        assert_eq!(mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles) % 12, 1);
     }
 
     #[test]
@@ -4199,7 +4313,7 @@ mod tests {
         let toggles = [true, false, true];
         for hue in [0.0, 15.0, 180.0, 359.0] {
             assert_eq!(
-                mono_note_for(&synth, hue, &BOUNDS, &toggles),
+                mono_note_for(&synth, Some(hue), &BOUNDS, &toggles),
                 effective_note_for(&synth, hue / 360.0, &BOUNDS, &toggles),
             );
         }
@@ -4211,7 +4325,7 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         let toggles = [true, false, false]; // bass only: 21–47
         for i in 0..360 {
-            let note = mono_note_for(&synth, i as f32, &BOUNDS, &toggles);
+            let note = mono_note_for(&synth, Some(i as f32), &BOUNDS, &toggles);
             assert!((21..=47).contains(&note), "out of range: {note}");
             let rel = (note as i16 - 9).rem_euclid(12) as u8;
             assert!(

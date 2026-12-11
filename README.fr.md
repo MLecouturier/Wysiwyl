@@ -23,7 +23,7 @@ Wysiwyl est une application desktop Tauri qui transforme une image en musique : 
 ### Synthétiseurs
 Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisant la grille de façon autonome et envoyant du MIDI en temps réel, cadencés par un métronome commun.
 
-- **Modes** — Monophonique (teinte → une note, avec un curseur de décalage de teinte 0–360°) ou Polyphonique (R/V/B lus indépendamment → un accord de 1 à 3 notes ; les canaux se désactivent, leur survol affiche leur carte d'intensité).
+- **Modes** — Monophonique (teinte → une note, avec un curseur de décalage de teinte 0–360° ; un pixel sans teinte du tout — gris, noir, blanc — joue le milieu de la plage, donc une image en niveaux de gris ne reste pas bloquée sur sa note la plus grave) ou Polyphonique (R/V/B lus indépendamment → un accord de 1 à 3 notes ; les canaux se désactivent, leur survol affiche leur carte d'intensité).
 - **Zones** — sélectionnez les pixels joués par rectangle, lasso ou baguette magique (adjacente/non adjacente, tolérance réglable). Stockées en composantes connexes exactes ; un clic/glisser depuis un pixel libre ajoute, depuis un pixel sélectionné retire ; éditables pendant la lecture. Survolez un pixel pour prévisualiser sa note.
 - **Silences** — Shift bascule un silence manuel sur les pixels sélectionnés (toujours parcourus, muets), Alt+Shift le retire.
 - **Lecture** — sens (gauche→droite, droite→gauche, haut→bas, bas→haut, deux spirales) ; un bouton « tri » fusionne les zones en un balayage unique par position absolue.
@@ -36,7 +36,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - **Plage de notes** — filtres basses (21–47), médiums (48–71), aigus (72–108) cumulables (bornes configurables), un par voix en polyphonique ; la note est recalée dans la plage autorisée, dont les bornes sont repérées sous le curseur de décalage de teinte en mode linéaire.
 - **Gamme** — accroche les notes à une gamme définie dans le fichier de config (les 14 gammes intégrées servent de valeurs par défaut), avec une tonique choisissable (une gamme de douze demi-tons = aucune quantification).
 - **Mapping par secteurs** — le mapping monophonique teinte → note reste linéaire (Off) ou découpe le cercle des teintes en secteurs égaux, un par degré de la gamme en partant de la tonique ; dans un secteur, la teinte parcourt les octaves de ce degré du grave vers l'aigu ou de l'aigu vers le grave. Une règle de secteurs sous le curseur de décalage de teinte affiche les frontières et les notes. Un degré absent de la tessiture retombe sur le mapping linéaire pour cette teinte.
-- **Vélocité** — fenêtre min–max, en mode relatif (recalage) ou clamp.
+- **Vélocité** — fenêtre min–max, en mode relatif (recalage, jamais sous 8 pour qu'un pixel désaturé reste audible) ou clamp ; l'alpha du pixel l'atténue, et un pixel totalement transparent est un silence.
 - **MIDI** — port, canal (1–16, premier libre par défaut), volume de canal (CC 7) avec mute, et choix de banque/programme.
 - **Organisation** — couleur d'identification, bascule de surlignage des zones, panneau d'infos (pixel, note, plages), renommage (double-clic), réordonnancement au glisser, copie des paramètres/zones d'un autre synthé, suppression sécurisée (double clic), enregistrement comme gabarit par défaut.
 - **Aide contextuelle** — un bouton dans le pied de page active les explications au survol de n'importe quel contrôle.

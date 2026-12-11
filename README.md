@@ -23,7 +23,7 @@ Wysiwyl is a Tauri desktop app that turns an image into music: load a picture, t
 ### Synthesizers
 Create any number of independent synthesizers, each reading the grid on its own and sending MIDI in real time, driven by a shared metronome.
 
-- **Modes** — Monophonic (hue → one note, with a 0–360° hue-shift slider) or Polyphonic (R/G/B read independently → a 1-to-3-note chord; channels can be toggled, hovering them shows their intensity map).
+- **Modes** — Monophonic (hue → one note, with a 0–360° hue-shift slider; a pixel with no hue at all — grey, black, white — plays the middle of the range, so a grayscale image is not stuck on its lowest note) or Polyphonic (R/G/B read independently → a 1-to-3-note chord; channels can be toggled, hovering them shows their intensity map).
 - **Zones** — select the played pixels with rectangles, lassos or a magic wand (adjacent/non-adjacent, adjustable tolerance). Stored as exact connected components; a click/drag from a free pixel adds, from a selected one removes; editable during playback. Hover a pixel to preview its note.
 - **Silences** — Shift toggles a manual silence on the selected pixels (still travelled by the playhead, silent), Alt+Shift removes it.
 - **Reading** — direction (left→right, right→left, top→bottom, bottom→top, two spirals); a "sort" toggle merges the zones into one sweep by absolute position.
@@ -36,7 +36,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range, whose bounds are marked under the hue-shift slider in linear mode.
 - **Scale** — snap the notes to a scale defined in the config file (the 14 built-ins are the defaults), with a selectable tonic (a scale holding all twelve semitones = no quantization).
 - **Sector mapping** — the monophonic hue → note mapping can stay linear (Off) or split the hue circle into one equal sector per scale degree, starting on the tonic; inside a sector the hue plays that degree's octaves low→high or high→low. A sector ruler under the hue-shift slider shows the boundaries and notes. A degree absent from the note range falls back to the linear mapping for that hue.
-- **Velocity** — min–max window, in relative (rescale) or clamp mode.
+- **Velocity** — min–max window, in relative (rescale, never below 8 so a desaturated pixel stays audible) or clamp mode; the pixel's alpha fades it, and a fully transparent pixel is a rest.
 - **MIDI** — port, channel (1–16, first free by default), channel volume (CC 7) with mute, and bank/program selection.
 - **Organisation** — color tag, zone-highlight toggle, info panel (pixel, note, ranges), rename (double-click), reorder by drag, copy parameters/zones from another synth, safe removal (click twice), save as default template.
 - **Contextual help** — a footer button enables hover explanations on any control.
