@@ -11,7 +11,7 @@ import { appEvents } from '../core/state.js';
 import {
     SLIDER_STEPS, MIN_CELLS, sliderToCells, cellsToSlider,
     sliderToPosterizeLevels, posterizeLevelsToSlider, sliderToDitherLevels,
-    complementInRange,
+    complementInRange, parseGridWidthInput,
 } from '../core/utils.js';
 import { decodePixelResponse } from '../core/utils.js';
 import { computeZoomedLayout } from '../core/geometry.js';
@@ -1048,8 +1048,12 @@ gridValue.addEventListener('dblclick', () => {
   };
   const commit = () => {
     if (closed) return;
-    const cells = Math.round(Number(input.value));
-    if (Number.isFinite(cells) && cells >= MIN_CELLS && cells <= viewer.origWidth) {
+    // The controls may have been locked while the field was open (a synth
+    // started from a shortcut): resizing the grid mid-playback would move
+    // the zones and the playheads in flight, so the entry is dropped.
+    if (gridSlider.disabled) { close(); return; }
+    const cells = parseGridWidthInput(input.value, viewer.origWidth);
+    if (cells !== null) {
       gridSlider.value = cellsToSlider(cells, viewer.origWidth);
       appEvents.emit('session-dirty');
       syncLabels();

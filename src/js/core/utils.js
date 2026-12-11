@@ -111,6 +111,19 @@ export function cellsToSlider(cells, maxCells) {
     return v;
 }
 
+// ---------- Manual column entry ----------
+// Column count typed in the inline field of the grid-width row, or null when
+// the entry is not a whole number of columns the grid can take (empty field,
+// garbage, out of the 2..maxCells range). A null answer means "no change":
+// the caller closes the field without touching the grid.
+export function parseGridWidthInput(raw, maxCells) {
+    const cells = Math.round(Number(raw));
+    if (!Number.isFinite(cells)) return null;
+    const high = Number.isFinite(maxCells) ? maxCells : MIN_CELLS;
+    if (cells < MIN_CELLS || cells > high) return null;
+    return cells;
+}
+
 // ---------- Posterize scale ----------
 export function sliderToPosterizeLevels(v) {
     if (v <= 0) return null; // off

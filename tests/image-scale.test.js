@@ -7,7 +7,7 @@ import {
     SLIDER_STEPS, MIN_CELLS,
     sliderToCells, cellsToSlider,
     sliderToPosterizeLevels, posterizeLevelsToSlider,
-    sliderToDitherLevels, complementInRange,
+    sliderToDitherLevels, complementInRange, parseGridWidthInput,
 } from '../src/js/core/utils.js';
 
 test('sliderToCells clamps to the grid bounds', () => {
@@ -83,6 +83,28 @@ test('complementInRange mirrors a slider value and is an involution', () => {
     for (const v of [0, 1, 20, 50, 80, 100]) {
         assert.equal(complementInRange(complementInRange(v, 0, 100), 0, 100), v);
     }
+});
+
+test('parseGridWidthInput accepts a whole column count within the grid bounds', () => {
+    assert.equal(parseGridWidthInput('42', 800), 42);
+    // Rounded like the slider itself (a typed 42.4 lands on 42)
+    assert.equal(parseGridWidthInput('42.4', 800), 42);
+    assert.equal(parseGridWidthInput('42.6', 800), 43);
+    // The bounds are inclusive
+    assert.equal(parseGridWidthInput(String(MIN_CELLS), 800), MIN_CELLS);
+    assert.equal(parseGridWidthInput('800', 800), 800);
+});
+
+test('parseGridWidthInput refuses an unusable entry', () => {
+    assert.equal(parseGridWidthInput('', 800), null);
+    assert.equal(parseGridWidthInput('   ', 800), null);
+    assert.equal(parseGridWidthInput('abc', 800), null);
+    assert.equal(parseGridWidthInput('1', 800), null);      // below MIN_CELLS
+    assert.equal(parseGridWidthInput('801', 800), null);    // above the image width
+    assert.equal(parseGridWidthInput('-10', 800), null);
+    // A missing/absurd image width cannot widen the accepted range
+    assert.equal(parseGridWidthInput('10', undefined), null);
+    assert.equal(parseGridWidthInput('10', 1), null);
 });
 
 test('the dither toggle mirrors Posterize into Levels on the slider scale', () => {
