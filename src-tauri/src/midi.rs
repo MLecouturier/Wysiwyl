@@ -6,6 +6,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::locks::MutexExt;
 use crate::metronome::{self, MetronomeState};
+#[cfg(test)]
+use crate::state::RecordedNote;
 use crate::state::{MidiState, ProgramState, SynthState};
 
 #[cfg(unix)]
@@ -220,6 +222,17 @@ impl MidiState {
 
     /// Sends a Note On message on the given output port (0x90 | channel).
     pub fn note_on(&self, port_index: usize, channel: u8, note: u8, velocity: u8) {
+        // Test seam: the test build records the message instead of sending it,
+        // so the Note On / Note Off pairing is asserted without a MIDI device
+        // (and a test can never emit on a real instrument).
+        #[cfg(test)]
+        self.recorded_notes.lock_safe().push(RecordedNote::On {
+            port: port_index,
+            channel,
+            note,
+            velocity,
+        });
+        #[cfg(not(test))]
         self.with_connection(port_index, |conn| {
             send_note_on(conn, channel, note, velocity)
         });
@@ -227,6 +240,13 @@ impl MidiState {
 
     /// Sends a Note Off message on the given output port (0x80 | channel).
     pub fn note_off(&self, port_index: usize, channel: u8, note: u8) {
+        #[cfg(test)]
+        self.recorded_notes.lock_safe().push(RecordedNote::Off {
+            port: port_index,
+            channel,
+            note,
+        });
+        #[cfg(not(test))]
         self.with_connection(port_index, |conn| send_note_off(conn, channel, note));
     }
 

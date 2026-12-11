@@ -885,16 +885,27 @@ fn schedule_note_offs(app: &AppHandle, synth: &Synth, delay: Duration, skip_if_p
     });
 }
 
-/// Delay of the per-synth note offset: `percent` % of the synth's own step
-/// (one metronome beat divided by its tempo ratio — ratio 2 halves the step,
-/// ratio 1/2 doubles it). Rounded to the nanosecond; 0 % is exactly zero.
-fn note_offset_delay(percent: u8, beat_ns: u64, step_ratio: f64) -> Duration {
+/// Delay of the per-synth note offset: `percent` % of the synth's own step —
+/// the interval between two of its steps, i.e. `step_beats` beats of its own
+/// tempo (the pixel's note length; one beat when note lengths are off) divided
+/// by its tempo ratio. Deriving it from that real interval, and not from a bare
+/// metronome beat, is what keeps the delay strictly shorter than the step for
+/// every note length: a deferred articulation is always sent before the next
+/// one is planned, so a pending batch is never superseded (which would drop
+/// its Note Ons and, worse, the Note Offs it carries). Rounded to the
+/// nanosecond; 0 % is exactly zero.
+fn note_offset_delay(percent: u8, beat_ns: u64, step_ratio: f64, step_beats: f64) -> Duration {
     let ratio = if step_ratio.is_finite() && step_ratio > 0.0 {
         step_ratio
     } else {
         1.0
     };
-    let step_ns = beat_ns as f64 / ratio;
+    let beats = if step_beats.is_finite() && step_beats > 0.0 {
+        step_beats
+    } else {
+        1.0
+    };
+    let step_ns = beat_ns as f64 * beats / ratio;
     let delay_ns = step_ns * percent.min(50) as f64 / 100.0;
     Duration::from_nanos(delay_ns.round().max(0.0) as u64)
 }
@@ -1381,11 +1392,19 @@ fn step_synth_once(
     };
 
     // Note offset: delay the whole articulation (the previous Note Offs and
-    // the new Note Ons) by a share of the synth's own step. A step that
-    // plays no note (chance, manual silence) is never delayed, and a zero
-    // offset takes the historical immediate path — strictly unchanged.
+    // the new Note Ons) by a share of the synth's own step — the interval this
+    // pixel actually occupies, so the delay always expires before the next
+    // step is planned (see `note_offset_delay`). A step that plays no note
+    // (chance, manual silence) is never delayed, and a zero offset takes the
+    // historical immediate path — strictly unchanged.
     let step_ratio = timing.map_or(synth.config.tempo_ratio, |t| t.step_ratio);
-    let offset = note_offset_delay(synth.config.note_offset, tick.beat_ns, step_ratio);
+    let step_beats = note_length.unwrap_or(1.0);
+    let offset = note_offset_delay(
+        synth.config.note_offset,
+        tick.beat_ns,
+        step_ratio,
+        step_beats,
+    );
     let deferred = !offset.is_zero() && plan.has_note_ons();
     let mut deferred_state = None;
 
@@ -2308,6 +2327,48 @@ impl MetronomeState {
     }
 }
 
+/// Stops every synth the engine was driving and releases the notes it holds:
+/// a synth that is playing, waiting for its launch boundary, or holding a
+/// sounding note the engine stopped tracking. Returns the ids that were
+/// actually stopped (sorted), so the caller can tell the UI.
+///
+/// This is the single teardown path of the transport: the normal stop, the
+/// metronome thread's unexpected exit and the tick's "no grid to read" guard
+/// all go through it, so a dead or silent engine can never leave a note
+/// ringing. It locks the synths only, so it must not be called from a context
+/// that already holds them.
+fn stop_all_synths(state: &SynthState, midi: &MidiState) -> Vec<u32> {
+    let mut stopped = Vec::new();
+    {
+        let mut synths = state.synths.lock_safe();
+        for synth in synths.values_mut() {
+            // The state flags are set before the messages are sent (see
+            // `apply_plan` / `fire_articulation`), so they are a superset of
+            // what actually reached the instrument: releasing them is enough.
+            let holding_a_note = synth.playback.note_is_on
+                || synth.playback.poly_voices.iter().any(|v| v.note_is_on);
+            if synth.playback_state() == SynthPlaybackState::Stopped && !holding_a_note {
+                continue;
+            }
+            synth.stop_playback(midi);
+            stopped.push(synth.id);
+        }
+    }
+    stopped.sort_unstable();
+    stopped
+}
+
+/// Stops the whole engine and tells the UI which synths it stopped, so no
+/// card is left shown as armed or playing when nothing drives it anymore.
+/// Returns the stopped ids.
+fn stop_engine(app: &AppHandle) -> Vec<u32> {
+    let stopped = stop_all_synths(&app.state::<SynthState>(), &app.state::<MidiState>());
+    for &id in &stopped {
+        let _ = app.emit("synth-stopped", SynthStopped { id });
+    }
+    stopped
+}
+
 /// Clears `running` when the metronome thread exits — normally or by a
 /// panic — unless a newer thread has been started meanwhile. Without it a
 /// panicking thread would leave `running` stuck at true, and every later
@@ -2324,6 +2385,28 @@ impl Drop for RunningGuard {
         if self.generation.load(Ordering::Acquire) == self.mine {
             self.running.store(false, Ordering::Release);
         }
+    }
+}
+
+/// Tears the transport down when the metronome thread exits without being
+/// asked to (a panic in the wake body): the stop path never ran, so the synths
+/// would otherwise keep their notes on, with the UI showing them as playing
+/// and no clock left to release them. `expected_exit` disables it on the normal
+/// path, where `stop_metronome` already released everything, and a newer thread
+/// (a stop immediately followed by a start) keeps ownership of the synths.
+struct TransportGuard {
+    app: AppHandle,
+    generation: Arc<AtomicU64>,
+    mine: u64,
+    expected_exit: bool,
+}
+
+impl Drop for TransportGuard {
+    fn drop(&mut self) {
+        if self.expected_exit || self.generation.load(Ordering::Acquire) != self.mine {
+            return;
+        }
+        stop_engine(&self.app);
     }
 }
 
@@ -2715,12 +2798,22 @@ pub fn start_metronome(app: AppHandle, state: tauri::State<MetronomeState>) {
     let spawned = thread::Builder::new()
         .name("wysiwyl-metronome".into())
         .spawn(move || {
-            let _guard = RunningGuard {
+            let _running = RunningGuard {
                 running: running.clone(),
                 generation: generation.clone(),
                 mine: my_generation,
             };
+            let mut transport = TransportGuard {
+                app: app.clone(),
+                generation: generation.clone(),
+                mine: my_generation,
+                expected_exit: false,
+            };
             run_metronome(&app, &generation, my_generation, &bpm, &clock, &mode);
+            // The loop only returns once the stop was requested: `stop_metronome`
+            // already tore the transport down, nothing is left to do here.
+            transport.expected_exit = true;
+            drop(transport);
         });
     if spawned.is_err() {
         // No thread: release the claim so a later start can retry
@@ -2869,14 +2962,25 @@ fn run_metronome(
 
         // Image then synths, in the mandated order (see locks.rs): this
         // loop holds both while stepping every synth.
-        if let Some(image) = image_state.processed.lock_safe().as_ref() {
-            let mut synths = synth_state.synths.lock_safe();
-            for synth in synths.values_mut() {
-                // Armed synths (start_pending) are ticked too, so the launch
-                // gate is evaluated on every wake.
-                if synth.playback.playing || synth.playback.start_pending {
-                    tick_synth(app, synth, image, &midi_state, tick, wake, wake_base);
+        let processed = image_state.processed.lock_safe();
+        match processed.as_ref() {
+            Some(image) => {
+                let mut synths = synth_state.synths.lock_safe();
+                for synth in synths.values_mut() {
+                    // Armed synths (start_pending) are ticked too, so the launch
+                    // gate is evaluated on every wake.
+                    if synth.playback.playing || synth.playback.start_pending {
+                        tick_synth(app, synth, image, &midi_state, tick, wake, wake_base);
+                    }
                 }
+            }
+            None => {
+                // Nothing to read: the processed grid is being rebuilt (an image
+                // change puts it back, the frontend re-renders it right after)
+                // or the document has none. Ticking nothing would freeze a
+                // sounding synth with its note on and nothing left to release
+                // it, so stop it here instead of stalling silently.
+                stop_engine(app);
             }
         }
 
@@ -3082,8 +3186,15 @@ fn sync_engage_anchor(pulses: u64, wake: u64, phase: Option<u64>) -> (u64, u64) 
     )
 }
 
+/// Stops the transport: the running thread exits at its next wake, and every
+/// synth it was driving is stopped with its notes released **now**, so no note
+/// outlives the engine. Callers that stop the synths themselves first (the
+/// UI's idle path) find nothing left to do: the teardown is idempotent.
 #[tauri::command]
-pub fn stop_metronome(state: tauri::State<MetronomeState>) {
+pub fn stop_metronome(app: AppHandle, state: tauri::State<MetronomeState>) {
+    // Release before stopping the clock: once `request_stop` has run, the
+    // thread exits at its next wake and would no longer release anything.
+    stop_engine(&app);
     state.request_stop();
 }
 
@@ -3147,7 +3258,7 @@ pub fn step_synth(
         let beats = outcome.length.unwrap_or(1.0);
         let step_ns = ((beat_ns as f64) * beats / ratio).round().max(1.0) as u64;
         let delay = Duration::from_nanos(step_ns)
-            + note_offset_delay(synth.config.note_offset, beat_ns, ratio);
+            + note_offset_delay(synth.config.note_offset, beat_ns, ratio, beats);
         match &outcome.deferred {
             Some((generation, state)) => schedule_state_note_offs(
                 &app,
@@ -3168,7 +3279,7 @@ pub fn step_synth(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::Scale;
+    use crate::state::{ChannelVoice, RecordedNote, Scale};
 
     const BOUNDS: [(u8, u8); 3] = [(21, 47), (48, 71), (72, 108)];
 
@@ -4355,39 +4466,118 @@ mod tests {
 
     // --- Per-synth note offset ---
 
+    /// Interval between two steps, in ns: `length` beats of the synth's own
+    /// tempo at the given ratio (the interval `step_synth_once` leaves in the
+    /// accumulator when note lengths are enabled).
+    fn step_interval_ns(beat_ns: u64, length: f64, ratio: f64) -> f64 {
+        beat_ns as f64 * length / ratio
+    }
+
     #[test]
-    fn note_offset_delay_is_a_share_of_the_synth_step() {
+    fn note_offset_delay_is_a_share_of_the_actual_step() {
         let beat_ns = 500_000_000; // 120 BPM
                                    // 0 % is exactly no delay: the historical behavior
-        assert_eq!(note_offset_delay(0, beat_ns, 1.0), Duration::ZERO);
-        // A share of one beat at ratio 1
+        assert_eq!(note_offset_delay(0, beat_ns, 1.0, 1.0), Duration::ZERO);
+        // A share of one beat at ratio 1 (quarter-note steps)
         assert_eq!(
-            note_offset_delay(10, beat_ns, 1.0),
+            note_offset_delay(10, beat_ns, 1.0, 1.0),
             Duration::from_millis(50)
         );
         assert_eq!(
-            note_offset_delay(50, beat_ns, 1.0),
+            note_offset_delay(50, beat_ns, 1.0, 1.0),
             Duration::from_millis(250)
         );
         // Ratio 2 halves the synth's step, so the delay halves too
         assert_eq!(
-            note_offset_delay(50, beat_ns, 2.0),
+            note_offset_delay(50, beat_ns, 2.0, 1.0),
             Duration::from_millis(125)
         );
         // Ratio 1/2 doubles the step
         assert_eq!(
-            note_offset_delay(10, beat_ns, 0.5),
+            note_offset_delay(10, beat_ns, 0.5, 1.0),
             Duration::from_millis(100)
         );
-        // Defensive ratio and percent bounds
+        // The step is the pixel's own note length: a sixteenth at 120 BPM
+        // lasts 125 ms, so half of it is 62 ms — never the 250 ms a bare beat
+        // would give (that delay would outlive the step itself)
         assert_eq!(
-            note_offset_delay(10, beat_ns, 0.0),
+            note_offset_delay(50, beat_ns, 1.0, 0.25),
+            Duration::from_micros(62_500)
+        );
+        assert_eq!(
+            note_offset_delay(50, beat_ns, 1.0, 2.0),
+            Duration::from_millis(500)
+        );
+        // Defensive ratio, length and percent bounds
+        assert_eq!(
+            note_offset_delay(10, beat_ns, 0.0, 1.0),
             Duration::from_millis(50)
         );
         assert_eq!(
-            note_offset_delay(200, beat_ns, 1.0),
+            note_offset_delay(10, beat_ns, 1.0, 0.0),
+            Duration::from_millis(50)
+        );
+        assert_eq!(
+            note_offset_delay(200, beat_ns, 1.0, 1.0),
             Duration::from_millis(250)
         );
+    }
+
+    /// The note offset must never outlive the step it belongs to: a deferred
+    /// articulation whose deadline fell after the next step would be
+    /// superseded while still pending, and the Note Offs it carries would
+    /// never be sent (a stuck note), while the note it announces never sounds.
+    /// Holds for every note length, ternary length, tempo ratio and offset.
+    #[test]
+    fn note_offset_never_reaches_the_next_step() {
+        let lengths = [0.25, 0.5, 2.0 / 3.0, 4.0 / 3.0, 1.0, 2.0, 4.0];
+        for &beat_ns in &[200_000_000u64, 500_000_000, 3_000_000_000] {
+            for &ratio in &crate::state::TEMPO_RATIOS {
+                for &length in &lengths {
+                    let interval = step_interval_ns(beat_ns, length, ratio);
+                    // Each step is planned at the instant the previous one was
+                    // played plus its interval: the pending articulation must
+                    // be due strictly before that.
+                    for percent in [1u8, 10, 25, 33, 49, 50] {
+                        let delay =
+                            note_offset_delay(percent, beat_ns, ratio, length).as_secs_f64();
+                        assert!(
+                            delay * 1e9 < interval,
+                            "offset {percent}% of a {length}-beat step ({delay}s) \
+                             reaches the next step ({interval}ns) at ratio {ratio}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// End-to-end simulation of the bug this fixes: a long pixel followed by
+    /// short ones. Every articulation must be due before the next one is
+    /// planned, so the chain of supersessions can never form and the Note Off
+    /// of the long note is always delivered by the next played step.
+    #[test]
+    fn a_deferred_articulation_always_lands_before_the_next_step() {
+        let beat_ns = 500_000_000; // 120 BPM, ratio 1
+        let percent = 50; // the UI maximum
+                          // A whole note followed by sixteenths: the exact sequence that used to
+                          // leave the whole note ringing forever
+        let lengths = [4.0, 0.25, 0.25, 0.25, 0.25];
+        let mut played_at = 0.0f64;
+        let mut deadlines = Vec::new();
+        for &length in &lengths {
+            let delay = note_offset_delay(percent, beat_ns, 1.0, length).as_secs_f64();
+            deadlines.push(played_at + delay);
+            played_at += step_interval_ns(beat_ns, length, 1.0) / 1e9;
+        }
+        for pair in deadlines.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "articulation due at {:?} superseded by the next step at {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
     }
 
     // --- Chance (random play probability) ---
@@ -4616,8 +4806,6 @@ mod tests {
 
     // --- Polyphonic note sharing ---
 
-    use crate::state::ChannelVoice;
-
     fn voices(state: [(u8, bool); 3]) -> [ChannelVoice; 3] {
         state.map(|(note, note_is_on)| ChannelVoice { note, note_is_on })
     }
@@ -4743,6 +4931,107 @@ mod tests {
             mine: old,
         });
         assert!(state.running.load(Ordering::Acquire));
+    }
+
+    // --- Transport teardown ---
+
+    /// A synth holding a note without being driven, a playing one and an
+    /// armed one: the teardown must release them all and report them.
+    #[test]
+    fn stop_all_synths_releases_every_note_and_reports_the_stopped_synths() {
+        let midi = MidiState::default();
+        let state = SynthState::default();
+
+        // 1: playing, one monophonic note and one polyphonic voice sounding
+        let mut playing = Synth::new(1);
+        playing.playback.playing = true;
+        playing.playback.note = 60;
+        playing.playback.note_is_on = true;
+        playing.playback.poly_voices[1] = ChannelVoice {
+            note: 64,
+            note_is_on: true,
+        };
+        // 2: armed, waiting for its launch boundary
+        let mut armed = Synth::new(2);
+        armed.playback.armed = true;
+        armed.playback.start_pending = true;
+        // 3: stopped, but still holding a note the engine lost track of
+        let mut stray = Synth::new(3);
+        stray.playback.note = 72;
+        stray.playback.note_is_on = true;
+        // 4: idle
+        let idle = Synth::new(4);
+        {
+            let mut synths = state.synths.lock_safe();
+            for synth in [playing, armed, stray, idle] {
+                synths.insert(synth.id, synth);
+            }
+        }
+        // The engine started those three notes
+        midi.note_on(0, 0, 60, 100);
+        midi.note_on(0, 0, 64, 100);
+        midi.note_on(0, 0, 72, 100);
+
+        let stopped = stop_all_synths(&state, &midi);
+
+        // Every driven synth is reported, the idle one is not, and the ids are
+        // sorted whatever the HashMap order
+        assert_eq!(stopped, vec![1, 2, 3]);
+        {
+            let synths = state.synths.lock_safe();
+            for id in 1..=3u32 {
+                let synth = &synths[&id];
+                assert_eq!(
+                    synth.playback_state(),
+                    SynthPlaybackState::Stopped,
+                    "synth {id} is still reported as driven"
+                );
+                assert!(
+                    !synth.playback.note_is_on,
+                    "synth {id} still holds its monophonic note"
+                );
+                assert!(
+                    synth.playback.poly_voices.iter().all(|v| !v.note_is_on),
+                    "synth {id} still holds a polyphonic voice"
+                );
+            }
+        }
+        // One Note Off per Note On, with nothing left on
+        let mut offs: Vec<(u8, u8)> = midi
+            .recorded_notes
+            .lock_safe()
+            .iter()
+            .filter_map(|message| match *message {
+                RecordedNote::Off { channel, note, .. } => Some((channel, note)),
+                RecordedNote::On { .. } => None,
+            })
+            .collect();
+        offs.sort_unstable();
+        assert_eq!(offs, vec![(0, 60), (0, 64), (0, 72)]);
+    }
+
+    /// The UI's idle path runs `panic_all` then `stop_metronome`: the second
+    /// teardown must find nothing left to do (no duplicate event, no second
+    /// Note Off on an already released note).
+    #[test]
+    fn the_engine_teardown_is_idempotent() {
+        let midi = MidiState::default();
+        let state = SynthState::default();
+        let mut synth = Synth::new(1);
+        synth.playback.playing = true;
+        synth.playback.note = 60;
+        synth.playback.note_is_on = true;
+        state.synths.lock_safe().insert(1, synth);
+        midi.note_on(0, 0, 60, 100);
+
+        assert_eq!(stop_all_synths(&state, &midi), vec![1]);
+        let after_first = midi.recorded_notes.lock_safe().len();
+        assert_eq!(stop_all_synths(&state, &midi), Vec::<u32>::new());
+        assert_eq!(
+            midi.recorded_notes.lock_safe().len(),
+            after_first,
+            "the second teardown sent a message"
+        );
     }
 
     // --- Clock sync phase ---

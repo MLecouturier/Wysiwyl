@@ -1187,6 +1187,24 @@ impl Default for SynthState {
     }
 }
 
+/// One outgoing MIDI note message, captured by the test seam of
+/// [`MidiState`] instead of being sent to a device.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordedNote {
+    On {
+        port: usize,
+        channel: u8,
+        note: u8,
+        velocity: u8,
+    },
+    Off {
+        port: usize,
+        channel: u8,
+        note: u8,
+    },
+}
+
 /// Open MIDI output connections, one per output port index. The first
 /// available port is opened automatically at startup; the other ports are
 /// opened lazily, on first use by a synthesizer.
@@ -1209,6 +1227,12 @@ pub struct MidiState {
     /// broadcast, with the instant it was built: refreshed at most once
     /// per second (see `midi::broadcast_realtime`).
     pub broadcast_ports: Mutex<Option<(std::time::Instant, Vec<usize>)>>,
+    /// Test seam: every Note On / Note Off the engine sends, in order, so a
+    /// test can check the pairing without a MIDI device (see
+    /// `MidiState::note_on`). Test builds only: the production layout and
+    /// cost are unchanged.
+    #[cfg(test)]
+    pub recorded_notes: Mutex<Vec<RecordedNote>>,
 }
 
 impl Default for MidiState {
@@ -1219,6 +1243,8 @@ impl Default for MidiState {
             known_programs: Mutex::new(HashMap::new()),
             input_connections: Mutex::new(Vec::new()),
             broadcast_ports: Mutex::new(None),
+            #[cfg(test)]
+            recorded_notes: Mutex::new(Vec::new()),
         }
     }
 }
