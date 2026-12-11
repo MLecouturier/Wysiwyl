@@ -222,7 +222,10 @@ const liveHelpBtn = document.querySelector('#live-help-btn');
 
 const helpPopup = document.createElement('div');
 helpPopup.id = 'help-popup';
-helpPopup.classList.add('hidden');
+// The class is what carries the popover's styling (position: fixed, size,
+// colors): it must be on the element from the start, otherwise the very
+// first show would render an unstyled block in the document flow.
+helpPopup.className = 'help-popup hidden';
 helpPopup.innerHTML = '<h3 class="help-heading"></h3><p class="help-body"></p>';
 document.body.appendChild(helpPopup);
 
@@ -242,7 +245,7 @@ function restoreHelpTargetTitle() {
 
 function hideHelpPopup() {
     restoreHelpTargetTitle();
-helpPopup.classList.add('help-popup', 'hidden');
+    helpPopup.classList.add('hidden');
 }
 
 function setHelpMode(enabled) {
