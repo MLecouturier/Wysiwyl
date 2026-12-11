@@ -1,0 +1,10 @@
+<!--
+    One palette swatch of a synth's color picker (under the color disc of
+    the card). Cloned once per palette entry by js/synth/cards.js, which sets
+    data-color (the value the click handler reads), the hex tooltip, and the
+    --swatch-color custom property the SCSS paints the button with.
+
+    The class names are the contract with js/synth/cards.js and the SCSS —
+    renaming any of them breaks the picker.
+-->
+<button class="color-swatch" type="button"></button>

@@ -74,9 +74,16 @@ function tickRange(bpm) {
     return { min: 1, max: Math.max(1, Math.floor(freqToTicks(FREQ_MIN, bpm))) };
 }
 
-// Identification colors of the LFOs (see _variables.scss): cyan, magenta,
-// dark yellow.
-const LFO_COLORS = ['#00c2e0', '#e000c2', '#b8860b'];
+// Identification colors of the LFOs: cyan, magenta, dark yellow. They are
+// design tokens owned by the stylesheet (_variables.scss), exposed on :root
+// as --lfo-N-color and read once here, so the canvas strokes, the frames and
+// the dots can never drift apart.
+const lfoColorVar = n =>
+    getComputedStyle(document.documentElement).getPropertyValue(`--lfo-${n}-color`).trim();
+const LFO_COLORS = [1, 2, 3].map(lfoColorVar);
+if (LFO_COLORS.some(color => !color)) {
+    console.warn('LFO colors missing: :root --lfo-1..3-color (see scss/_reset.scss)');
+}
 
 // Image adjustment sliders the LFOs can be assigned to.
 const IMAGE_TARGETS = ['brightness', 'contrast', 'vibrance', 'clarity', 'texture', 'simplify', 'posterize'];

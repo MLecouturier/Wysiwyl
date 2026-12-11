@@ -13,11 +13,15 @@ $color-border: #333;
 
 $color-text-primary: #e0e0e0;
 $color-text-secondary: #ccc;
-$color-text-muted: #888;
+$color-text-muted: #9a9a9a;
 
 $color-accent: #3a7bd5;
 $color-accent-alt: #219a52;
-$color-accent-alt-hover: #1d8446;
+// Filled green (ready launch buttons, play-all): darker than the accent so
+// their white label stays legible — 4.73:1 on #1d8446, against 3.62:1 on the
+// accent itself, which is therefore kept for borders and indicators only.
+$color-accent-alt-solid: #1d8446;
+$color-accent-alt-solid-hover: #176c39;
 $color-accent-hover: #2d5fa8;
 $color-disactivated: #555;
 
@@ -25,11 +29,15 @@ $color-disactivated: #555;
 // - $color-accent (blue): toggle/mode currently active
 // - $color-stop (red): playback in progress (stop affordance),
 //   and destructive action awaiting confirmation (synth removal)
-// - $color-accent-alt (green): transient confirmation (template saved, LED)
+// - $color-accent-alt (green): transient confirmation (template saved, LED);
+//   $color-accent-alt-solid when the green is a button FILL under white text
 // - $color-selective (orange): in-between state of a three-state toggle —
 //   the mirror zones button following the main window's eye buttons
 $color-stop: #c0392b;
 $color-stop-hover: #a5281b;
+// Destructive glyph on hover: the stop red fills a button fine (white on it
+// reads at 5.4:1) but is too dark to read as an icon on the dark UI (2.8:1)
+$color-stop-light: #e8705f;
 $color-selective: #e67e22;
 $color-selective-hover: #d35400;
 
@@ -49,11 +57,12 @@ $color-bg-neutral: #444;
 // Panels and overlays darker than the page background
 $color-bg-panel: #1a1a1a;
 
+// Projection window (mirror.scss): full-bleed black behind the surfaces
+$color-bg-mirror: #000;
+
 $color-red: #c00000;
 $color-green: #00cd00;
 $color-blue: #2121c8;
-
-$gradient-hue: linear-gradient(to right, #F00, #FF0, #0F0, #0FF, #00F, #F0F, #F00);
 
 $sidebar-width: 30rem;
 
@@ -68,6 +77,17 @@ $border-radius-medium: .5rem;
 $border-radius-round: 1rem;
 $transition-fast: 0.2s ease;
 
+// Type scale, one step per role (root = 16px). Icon glyphs keep their own
+// size on .material-symbols-outlined: they scale with their button, not with
+// the text around them.
+$font-size-3xs: .55rem;  // rulers over the hue gradient
+$font-size-2xs: .65rem;  // tiny readouts (LFO frequency, scene toggles)
+$font-size-xs: .7rem;    // section titles, key caps
+$font-size-sm: .8rem;    // hints, compact readouts
+$font-size-md: .875rem;  // labels, buttons, control text
+$font-size-lg: 1rem;     // value readouts, dialog headings
+$font-size-xl: 1.125rem; // card title, viewer heading
+
 // Drop shadows, by elevation: a floating popover (menus, palettes, help,
 // note label), an overlay panel (crop / transform), a dragged tab and a
 // modal dialog
@@ -76,3 +96,18 @@ $shadow-popover: 0 .25rem 1rem $shadow-color;
 $shadow-panel: 0 0 .5rem $shadow-color;
 $shadow-drag: 0 .25rem .625rem $shadow-color;
 $shadow-modal: 0 .5rem 2rem $shadow-color;
+
+// Stacking order: one token per layer, the values growing with the layer.
+// A new rule takes the token of its layer instead of a literal, so the whole
+// sheet can be re-stacked from this list alone.
+$z-ghost: 2;     // modulated-value ghost thumb, inside a slider track
+$z-cell: 5;      // hovered-cell outline, over the viewer surfaces
+$z-raised: 10;   // in-flow block lifted over its siblings (mode panel,
+                 // list header, dragged tab or scene row)
+$z-toolbar: 20;  // viewer toolbar: the popover it owns paints over the viewer
+$z-picker: 100;  // popover anchored inside a synth card (color palette)
+$z-menu: 120;    // the card's actions menu, above its color palette
+$z-popover: 900; // popovers positioned against the viewport (LFO menu,
+                 // hovered-note label)
+$z-help: 1000;   // contextual help, above every popover
+$z-modal: 2000;  // modal dialogs, above everything

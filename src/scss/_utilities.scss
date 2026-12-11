@@ -28,8 +28,6 @@ $spacers: (
 }
 
 .mt-3 { margin-top: map.get($spacers, "3"); }
-.pb-2 { padding-bottom: map.get($spacers, "2"); }
-.mb-3 { margin-bottom: map.get($spacers, "3"); }
 
 // --------------------------------------------------------------------------
 // Display and flex
@@ -71,11 +69,20 @@ $spacers: (
 // --------------------------------------------------------------------------
 // Typography
 // --------------------------------------------------------------------------
-.text-xs { font-size: .78rem; }   // info lines
-.text-sm { font-size: .8rem; }    // hints
+.text-xs { font-size: $font-size-xs; }   // info lines
+.text-sm { font-size: $font-size-sm; }    // hints
 
 .italic       { font-style: italic; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
+
+// Octave index of a note value, emitted by the note-name HTML helpers
+// (midiNoteNameHtml / midiNoteToNameHtml): half the note's size, sitting on
+// the same baseline as the pitch class (not lowered like a subscript). Used
+// wherever a note value is displayed (pixel readout, note-range summary).
+.note-index {
+    font-size: .75em;
+    vertical-align: baseline;
+}
 
 // --------------------------------------------------------------------------
 // Colors

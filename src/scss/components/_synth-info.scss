@@ -1,0 +1,76 @@
+// ==========================================================================
+// Synth card — info section and collapsed card
+// ==========================================================================
+// Continuation of _synth-card.scss, loaded last: the body stacks the live
+// pixel readout and the note-range summary, so .synth-info-body must come
+// after the shared .synth-section-body; the collapsed-card rules must come
+// after every rule they hide or tighten.
+@use '../variables' as *;
+
+// --------------------------------------------------------------------------
+// Info section (collapsible)
+// --------------------------------------------------------------------------
+// The body stacks the live pixel readout and the note-range summary:
+// declared after .synth-section-body so the column layout wins.
+.synth-info-body {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: .25rem;
+}
+
+// Caret of the info section: a bare icon, no button frame, as small as
+// the glyph allows (the section has no title).
+.synth-info-toggle {
+    width: 1.25rem;
+    height: 1.25rem;
+    border: none;
+    color: $color-text-muted;
+
+    .material-symbols-outlined { font-size: 1.5rem; }
+
+    &:hover {
+        color: $color-text-primary;
+        border-color: transparent;
+    }
+}
+
+// Folded info: only the caret row remains, the section tightens to the
+// caret's own height.
+.synth-info-section.collapsed {
+    padding-top: 0;
+    padding-bottom: 0;
+    gap: 0;
+
+    .synth-info-body { display: none; }
+}
+
+// --------------------------------------------------------------------------
+// Accordion: collapsed (inactive) card
+// --------------------------------------------------------------------------
+// An inactive synth collapses to a thin bar carrying its identification
+// color, title and remove button: the body, the actions menu and its
+// button are hidden; the header's filler keeps the remove button on the
+// right edge. The color disc stays live: its picker opens right under
+// the (header-only) card.
+.synth-block:not(.active) {
+    cursor: pointer;
+
+    .synth-body,
+    .synth-menu,
+    .synth-toggle-menu {
+        display: none;
+    }
+
+    .synth-header {
+        padding: .125rem .5rem;
+        border-radius: $border-radius-base;
+        font-size: $font-size-md;
+    }
+
+    .synth-color-picker {
+        top: 100%;
+        cursor: default;
+    }
+}

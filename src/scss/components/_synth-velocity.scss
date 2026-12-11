@@ -1,0 +1,57 @@
+// ==========================================================================
+// Synth card — velocity (dual-handle range slider)
+// ==========================================================================
+// Continuation of _synth-card.scss. The track is used as a
+// .synth-section-body (declared in _synth-card.scss), the title and value
+// live in the section header.
+@use '../variables' as *;
+
+// --------------------------------------------------------------------------
+// Velocity: dual-handle range slider
+// --------------------------------------------------------------------------
+// The track is used as a .synth-section-body (declared after it), the
+// title/value live in the section header.
+.synth-range-track {
+    position: relative;
+    height: 20px;
+
+    // Background rail
+    &::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: .25rem;
+        background-color: $color-border;
+        border-radius: .125rem;
+        pointer-events: none;
+    }
+
+    // The two overlapping inputs — the thumb style comes from the global
+    // input[type="range"] rule, which this one must outrank (two classes)
+    .synth-range-input {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%; // occupies the full height to center the thumb
+        background: transparent; // the rail is the container's ::before
+        pointer-events: none;
+
+        &::-webkit-slider-runnable-track { background: transparent; border: none; }
+        &::-moz-range-track              { background: transparent; border: none; }
+
+        &::-webkit-slider-thumb { pointer-events: all; }
+        &::-moz-range-thumb     { pointer-events: all; }
+    }
+}
+
+// Colored segment between the two handles
+.synth-range-fill {
+    position: absolute;
+    height: .25rem;
+    background-color: $color-accent;
+    border-radius: .125rem;
+    pointer-events: none;
+}
+

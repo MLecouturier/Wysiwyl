@@ -3,9 +3,10 @@
     js/templates.js and cloned per synth by createSynthElement in
     js/main.js, which then injects what a static file can't express:
     the MIDI port / channel / bank / reading-direction options, the
-    palette swatches, the four note-range groups (the
-    [data-include="note-range-group"] slots below) and the
-    identification color of the .synth-color-disc.
+    palette swatches (cloned from templates/color-swatch.html), the four
+    note-range groups (the [data-include="note-range-group"] slots
+    below) and the identification color (--synth-color, inherited by the
+    .synth-color-disc and the header).
 
     Sections are grouped by theme, top to bottom: Sortie MIDI,
     Sélection (zones), Lecture (transport), Voix (mode + gamme +
@@ -86,9 +87,9 @@
 
         <!-- 3a. Synth play pattern : les pas du synthé sur lesquels un pixel
              est réellement joué. Une seule ligne : titre, pastilles (une par
-             pas, max. 16) puis les boutons − / +. Visible seulement quand
-             l'option est activée (voir .synth-block.play-pattern-on). -->
-        <div class="synth-section synth-play-pattern-section bg-dark">
+             pas, max. 16) puis les boutons − / +. Masquée par défaut : le JS
+             retire la classe .hidden quand l'option est activée. -->
+        <div class="synth-section synth-play-pattern-section bg-dark hidden">
             <div class="synth-section-header">
                 <span class="synth-section-title" data-i18n="synth.playPatternTitle"></span>
                 <div class="play-pattern-steps" data-i18n-title="synth.playPatternHint" data-i18n-aria-label="synth.playPatternHint">
@@ -288,8 +289,9 @@
         </div>
         <!-- 6a. Accent : un niveau de vélocité par temps de la mesure. La
              grille est construite par le JS selon la signature globale
-             (autant de pas que le numérateur). -->
-        <div class="synth-section synth-accent-section bg-dark">
+             (autant de pas que le numérateur). Masquée par défaut : le JS
+             retire la classe .hidden quand l'accent est activé. -->
+        <div class="synth-section synth-accent-section bg-dark hidden">
             <div class="synth-section-header">
                 <span class="synth-section-title" data-i18n="synth.accentTitle"></span>
                 <div class="synth-accent-steps"></div>

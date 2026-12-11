@@ -3,6 +3,7 @@
 // ==========================================================================
 @use '../variables' as *;
 @use '../mixins' as *;
+@use '../placeholders';
 
 $metronome-led-off: $color-disactivated;
 $metronome-led-on: $color-accent-alt;
@@ -24,7 +25,7 @@ $metronome-led-transition: .05s ease;
     align-items: center;
     gap: .75rem;
     height: 100%;
-    font-size: .85rem;
+    font-size: $font-size-md;
 }
 
 .metronome-tempo {
@@ -43,12 +44,7 @@ $metronome-led-transition: .05s ease;
 
 // Zone heading, styled like the LFO column title
 .metronome-tempo-title {
-    line-height: 1.1;
-    font-size: .7rem;
-    font-weight: 600;
-    letter-spacing: .03em;
-    color: $color-text-muted;
-    white-space: nowrap;
+    @extend %section-title;
 }
 
 .bpm-input-wrapper {
@@ -59,7 +55,7 @@ $metronome-led-transition: .05s ease;
 // wheel-input), with symmetric padding like the other number fields.
 .bpm-input {
     @include wheel-input;
-    font-size: 1rem;
+    font-size: $font-size-lg;
     width: 3.5rem;
 }
 
@@ -170,5 +166,5 @@ $beat-segment-transition: .15s ease;
 .time-signature-denominator {
     width: 3rem;
     padding: .25rem .25rem;
-    font-size: .78rem;
+    font-size: $font-size-sm;
 }

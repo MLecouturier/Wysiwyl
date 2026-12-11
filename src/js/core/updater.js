@@ -63,7 +63,7 @@ export function initUpdater({ onUpdateAvailable = () => {} } = {}) {
     function renderProgress() {
         const percent = downloadPercent(downloaded, total);
         // Without a known total, fall back to a full bar and a plain label.
-        progressBar.style.width = `${percent === null ? 100 : percent}%`;
+        progressBar.style.transform = `scaleX(${percent === null ? 1 : percent / 100})`;
         installBtn.textContent = percent === null
             ? t('update.installing')
             : t('update.installingPercent', { percent });
@@ -72,7 +72,7 @@ export function initUpdater({ onUpdateAvailable = () => {} } = {}) {
     function resetProgress() {
         downloaded = 0;
         total = 0;
-        progressBar.style.width = '0';
+        progressBar.style.transform = 'scaleX(0)';
         progressWrap.classList.add('hidden');
         installBtn.disabled = false;
         laterBtn.disabled = false;

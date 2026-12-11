@@ -4,7 +4,9 @@
 // Styled by class only — the ids (#synth-list, #play-all-btn...) are JS
 // hooks, never styled.
 @use '../variables' as *;
-@use 'layout';
+@use '../mixins' as *;
+@use 'buttons';
+@use '../placeholders';
 
 .synth-list {
     background-color: $color-bg-medium;
@@ -25,16 +27,11 @@
     padding: .5rem 1rem;
     border-bottom: 1px solid $color-border;
     background-color: $color-bg-medium;
-    z-index: 10; // flex item: stacks without a position
+    z-index: $z-raised; // flex item: stacks without a position
+}
 
-    .synth-list-title {
-        line-height: 1.1;
-        font-size: .7rem;
-        font-weight: 600;
-        letter-spacing: .03em;
-        color: $color-text-muted;
-        white-space: nowrap;
-    }
+.synth-list-title {
+    @extend %section-title;
 }
 
 .synth-list-header-actions {
@@ -58,7 +55,7 @@
     border-radius: $border-radius-base;
     background: none;
     color: #fff;
-    font-size: .8rem;
+    font-size: $font-size-sm;
     text-transform: uppercase;
     cursor: pointer;
     transition: background-color $transition-fast;
@@ -69,13 +66,13 @@
 }
 
 .synth-list-action-play {
-    background-color: $color-accent-alt;
+    background-color: $color-accent-alt-solid;
 
     // Icon then label, with breathing room on the outer sides
     span:first-of-type { margin: 0 .25rem 0 .75rem; }
     span:last-of-type  { margin: 0 .75rem 0 .25rem; }
 
-    &:hover { background-color: $color-accent-alt-hover; }
+    &:hover { background-color: $color-accent-alt-solid-hover; }
 
     // Some synths are playing but not all: the button still starts the
     // remaining ones, the orange marks the in-between state (same semantic
@@ -104,35 +101,12 @@
 // kill switch and Add synth. The active segment takes the accent color,
 // like the shared toggles.
 .launch-quantize {
-    display: flex;
-    flex-shrink: 0;
-    border: 1px solid $color-border;
-    border-radius: $border-radius-base;
-    overflow: hidden;
+    @extend %segmented;
 }
 
 .launch-quantize-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @extend %segmented-btn;
     min-width: 2rem;
-    height: 1.625rem;
-    padding: 0 .25rem;
-    border: none;
-    border-left: 1px solid $color-border;
-    background: none;
-    color: $color-text-secondary;
-    cursor: pointer;
-    transition: background-color $transition-fast, color $transition-fast;
-
-    &:first-child { border-left: none; }
-
-    &:hover { color: $color-text-primary; }
-
-    &.active {
-        background-color: $color-accent;
-        color: #fff;
-    }
 
     .material-symbols-outlined { font-size: 1.125rem; }
 }
@@ -156,15 +130,17 @@
     overflow-y: auto;
     border-right: 1px solid $color-border;
     background: $color-bg-viewer;
+}
 
-    .synth-tabs-header {
-        position: relative; // anchor of the effect options popover
-        flex: 0 0 auto;
-        height: $viewer-toolbar-height;
-        background-color: $color-bg-medium;
-        border-bottom: 1px solid $color-border;
-        margin-bottom: .75rem;
-    }
+// Top spacer of the tab column: keeps the tabs aligned with the list header
+// on the right (empty block in the markup).
+.synth-tabs-header {
+    position: relative;
+    flex: 0 0 auto;
+    height: $viewer-toolbar-height;
+    background-color: $color-bg-medium;
+    border-bottom: 1px solid $color-border;
+    margin-bottom: .75rem;
 }
 
 // Second column: list header, scrolling synth cards, footer
@@ -233,7 +209,7 @@
     }
 
     // Compact twin of .synth-play: icon only, same color semantics
-    // (red = playing/stop affordance)
+    // (red = playing/stop affordance), shared launch-states mixin
     .synth-tab-play {
         display: flex;
         align-items: center;
@@ -244,37 +220,13 @@
         border: none;
         border-radius: $border-radius-base;
         cursor: pointer;
-        background-color: $color-accent-alt;
-        color: $color-text-secondary;
-        transition: background-color $transition-fast, color $transition-fast;
+        @include launch-states;
 
         .material-symbols-outlined { font-size: 1.25rem; }
 
         // Icon-only in the tab; the label exists so the shared state
         // updater (setPlayButtonState) finds its hooks
         .synth-play-label { display: none; }
-
-        &:hover { background-color: $color-accent-alt-hover; }
-
-        &.active {
-            background-color: $color-stop;
-            color: #fff;
-            &:hover { background-color: $color-stop-hover; }
-        }
-
-        // Armed (waiting for its launch boundary): amber, pulsed on every
-        // beat by the metronome beat event. Distinct from the red playing
-        // state.
-        &.armed {
-            background-color: $color-selective;
-            color: #fff;
-            &:hover { background-color: $color-selective-hover; }
-
-            &.pulse {
-                background-color: #fff;
-                color: $color-selective;
-            }
-        }
     }
 
     // Expanded synth: its tab reads as the current head of the stack and
@@ -288,7 +240,7 @@
     // Dragging keeps the identification color (no border-color override:
     // the shadow and grabbing cursor are enough as a drag affordance)
     &.dragging {
-        z-index: 10;
+        z-index: $z-raised;
         box-shadow: $shadow-drag;
 
         .synth-tab-drag-handle { cursor: grabbing; }
@@ -296,20 +248,23 @@
 
     // Volume gauge on the tab's bottom edge: a few pixels thick, in the
     // synth's identification color, anchored on the right and growing
-    // leftward as the channel volume increases (100 % = full width).
-    // The width is driven by the --synth-volume variable (percent), kept
-    // in sync with the volume field, the wheel over it and the CC 7
-    // messages learned from the instrument. No background rail: at
-    // 0 % the bar simply disappears.
+    // leftward as the channel volume increases (1 = full width). The scale
+    // follows the --synth-volume variable (0–1 ratio), kept in sync with the
+    // volume field, the wheel over it and the CC 7 messages learned from the
+    // instrument. No background rail: at 0 the bar simply disappears.
+    // Scaled rather than resized: a transform is composited, so a volume
+    // change never relayouts the tab.
     .synth-tab-volume-bar {
         position: absolute;
         right: 0;
         bottom: 0;
+        width: 100%;
         height: 5px;
-        width: var(--synth-volume, 100%);
         background-color: var(--synth-tab-color, #{$color-border});
+        transform: scaleX(var(--synth-volume, 1));
+        transform-origin: right center;
         pointer-events: none;
-        transition: width $transition-fast;
+        transition: transform $transition-fast;
     }
 }
 
@@ -343,19 +298,13 @@
 .scenes-toggle { flex: 0 0 auto; }
 
 .scenes-title {
-    line-height: 1.1;
-    font-size: .7rem;
-    font-weight: 600;
-    letter-spacing: .03em;
-    color: $color-text-muted;
-    white-space: nowrap;
+    @extend %section-title;
 }
 
 .scenes-list {
     @extend %no-scrollbar;
     display: flex;
     flex-direction: column;
-    // gap: .125rem;
     // Five scene rows max: one row is 1.75rem (the tallest control) plus
     // .4rem of vertical padding and 2px of borders, with .25rem between rows.
     // Beyond that the list scrolls, without showing a scrollbar.
@@ -397,7 +346,7 @@
 
     &.dragging {
         position: relative;
-        z-index: 10;
+        z-index: $z-raised;
         box-shadow: $shadow-drag;
 
         .scene-drag-handle { cursor: grabbing; }
@@ -424,47 +373,13 @@
 
 // Play is the green launch affordance. While the scene plays it becomes the
 // red stop button (pause icon); while its launch is armed it turns amber and
-// pulses on the beat, exactly like the synth play buttons.
+// pulses on the beat, exactly like the synth play buttons (shared
+// launch-states mixin).
 .scene-play {
     flex: 0 0 auto;
-    border-color: $color-accent-alt;
-    background-color: $color-accent-alt;
-    color: #fff;
     width: 1.5rem;
     height: 1.5rem;
-
-    &:hover {
-        border-color: $color-accent-alt-hover;
-        background-color: $color-accent-alt-hover;
-        color: #fff;
-    }
-
-    &.active {
-        border-color: $color-stop;
-        background-color: $color-stop;
-        color: #fff;
-
-        &:hover {
-            border-color: $color-stop-hover;
-            background-color: $color-stop-hover;
-        }
-    }
-
-    &.armed {
-        border-color: $color-selective;
-        background-color: $color-selective;
-        color: #fff;
-
-        &:hover {
-            border-color: $color-selective-hover;
-            background-color: $color-selective-hover;
-        }
-
-        &.pulse {
-            background-color: #fff;
-            color: $color-selective;
-        }
-    }
+    @include launch-states;
 }
 
 .scene-synths {
@@ -488,7 +403,7 @@
     border-radius: $border-radius-base;
     background: none;
     color: $color-text-muted;
-    font-size: .65rem;
+    font-size: $font-size-2xs;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
     transition: color $transition-fast, border-color $transition-fast;
@@ -514,13 +429,13 @@
     opacity: .35;
 }
 
-.scene-no-synths { font-size: .65rem; }
+.scene-no-synths { font-size: $font-size-2xs; }
 
 .scene-remove {
     flex: 0 0 auto;
 
     &:hover {
-        border-color: $color-stop;
-        color: $color-stop;
+        border-color: $color-stop-light;
+        color: $color-stop-light;
     }
 }

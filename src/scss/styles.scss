@@ -7,25 +7,37 @@
 // The compiled CSS is committed to the repo — no Node.js build step needed.
 //
 // Structure:
-//   _variables.scss, _mixins.scss, _fonts.scss, _reset.scss  → foundations
+//   _variables.scss, _mixins.scss, _fonts.scss, _reset.scss,
+//   _placeholders.scss                                      → foundations
 //   components/                                             → one file per UI area
 //   _utilities.scss                                         → Tailwind-like helpers
 //
 // Load order = cascade order. Utilities come last: a utility overrides a
 // component class of equal specificity, so the markup can fine-tune any
-// component (padding, color, alignment...) without new SCSS.
+// component (padding, color, alignment...) without new SCSS. A large area is
+// split in continuation files (`_synth-card` → `_synth-notes`, …): they stay
+// adjacent, in the order their rules must be read.
 
 @use 'fonts';
 @use 'reset';
+@use 'placeholders';
 @use 'components/layout';
 @use 'components/viewer';
 @use 'components/forms';
 @use 'components/buttons';
-@use 'components/controls';
+@use 'components/image-controls';
+@use 'components/mirror-controls';
+@use 'components/lfo';
 @use 'components/metronome';
 @use 'components/chrono';
 @use 'components/synth-list';
 @use 'components/synth-card';
+@use 'components/synth-notes';
+@use 'components/synth-velocity';
+@use 'components/synth-info';
 @use 'components/play-pattern';
-@use 'components/misc';
+@use 'components/help';
+@use 'components/modal';
+@use 'components/shortcuts';
+@use 'components/update';
 @use 'utilities';

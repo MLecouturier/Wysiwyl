@@ -159,6 +159,10 @@ export function applyPlayPattern(el, pattern) {
     el._playPattern = normalized;
     const on = normalized.enabled;
     el.classList.toggle('play-pattern-on', on);
+    // The card keeps .play-pattern-on as its own state marker (read by the
+    // step highlight and the toggle handler); the section itself follows the
+    // shared .hidden convention like every other collapsible block.
+    el.querySelector('.synth-play-pattern-section')?.classList.toggle('hidden', !on);
     const toggle = el.querySelector('.synth-play-pattern');
     if (toggle) {
         toggle.classList.toggle('active', on);
@@ -251,12 +255,12 @@ const readingDirectionOptions = READING_DIRECTIONS.map(d =>
     `<option value="${d.value}" data-i18n-title="synth.readingDirection.${d.value}">${d.glyph}</option>`
 ).join('');
 
-// Reflects the synth's channel volume on its tab: the bottom bar's
-// width follows the volume, expressed as a percentage of the MIDI
-// range 0–127 (see .synth-tab-volume-bar).
+// Reflects the synth's channel volume on its tab: the bottom bar's scale
+// follows the volume, expressed as a 0–1 ratio of the MIDI range 0–127 (see
+// .synth-tab-volume-bar: the bar is scaled with a transform, not resized).
 export function setTabVolumeBar(tab, volume) {
     const v = Math.max(0, Math.min(127, volume));
-    tab?.style.setProperty('--synth-volume', `${(v / 127 * 100).toFixed(2)}%`);
+    tab?.style.setProperty('--synth-volume', (v / 127).toFixed(4));
 }
 
 // Reflects the monophonic/polyphonic mode on a card: the segmented buttons,
@@ -469,7 +473,7 @@ export function applySynthConfig(el, cfg) {
     const accentToggle = el.querySelector('.synth-accent-toggle');
     accentToggle.classList.toggle('active', !!cfg.accent_enabled);
     accentToggle.setAttribute('aria-pressed', String(!!cfg.accent_enabled));
-    el.querySelector('.synth-accent-section').classList.toggle('accent-on', !!cfg.accent_enabled);
+    el.querySelector('.synth-accent-section').classList.toggle('hidden', !cfg.accent_enabled);
     renderAccentGrid(el);
     // Monophonic hue -> note mapping and its ruler (sectors or note ranges).
     setNoteMapping(el, cfg.note_mapping);
@@ -606,15 +610,22 @@ export function createSynthElement(id, cfg = null) {
         .map(letter => `<option value="${letter === '–' ? '' : letter}">${letter}</option>`)
         .join('');
 
-    const colorSwatches = palette.map(c =>
-        `<button class="color-swatch" data-color="${c}" style="background:${c}" title="${c}"></button>`
-    ).join('');
+    // One cloned swatch per palette entry: the identification color travels
+    // through the --swatch-color custom property (painted by the SCSS), never
+    // through a style attribute in a string of markup.
+    const colorSwatches = palette.map(c => {
+        const swatch = getTemplate('color-swatch');
+        swatch.dataset.color = c;
+        swatch.title = c;
+        swatch.style.setProperty('--swatch-color', c);
+        return swatch;
+    });
 
     // Hydrate what the static template can't express: the dynamic
     // option lists (i18n- and config-driven), the palette swatches, the
-    // four note-range groups and the identification color
-    el.querySelector('.synth-color-disc').style.background = defaultColor;
-    el.querySelector('.color-swatches').innerHTML = colorSwatches;
+    // four note-range groups and the identification color (inherited by the
+    // disc and the header through --synth-color)
+    el.querySelector('.color-swatches').replaceChildren(...colorSwatches);
     el.querySelector('.synth-channel').innerHTML = channelOptions;
     el.querySelector('.program-bank-manual').innerHTML = bankOptions;
     el.querySelector('.synth-reading-direction').innerHTML = readingDirectionOptions;
@@ -885,8 +896,8 @@ export function createSynthElement(id, cfg = null) {
             const color = btn.dataset.color;
             appEvents.emit('session-dirty');
             synthColors.set(id, color);
-            colorDisc.style.background = color;
             tab.style.setProperty('--synth-tab-color', color);
+            // Repaints the disc and the header too (both read --synth-color)
             el.style.setProperty('--synth-color', color);
             colorPicker.classList.add('hidden');
             // Redraw the highlight with the new color
@@ -1349,7 +1360,7 @@ export function createSynthElement(id, cfg = null) {
         const enabled = !accentToggle.classList.contains('active');
         accentToggle.classList.toggle('active', enabled);
         accentToggle.setAttribute('aria-pressed', String(enabled));
-        el.querySelector('.synth-accent-section').classList.toggle('accent-on', enabled);
+        el.querySelector('.synth-accent-section').classList.toggle('hidden', !enabled);
         sendAccent();
     });
 

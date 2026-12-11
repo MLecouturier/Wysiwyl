@@ -2,6 +2,7 @@
 // Main layout
 // ==========================================================================
 @use '../variables' as *;
+@use '../placeholders';
 
 .app-container {
     display: flex;
@@ -31,17 +32,6 @@
     padding: 1rem .25rem 1rem 1rem;
 }
 
-// Raised block of the left column (image tools)
-%panel {
-    border-radius: $border-radius-base;
-    background-color: $color-bg-light;
-}
-
-// Hidden scrollbar of the scrolling lists (synth tabs, synth cards)
-%no-scrollbar {
-    &::-webkit-scrollbar { display: none; }
-}
-
 // --------------------------------------------------------------------------
 // Viewer toolbar (above the image viewer)
 // --------------------------------------------------------------------------
@@ -52,7 +42,7 @@
 // row) so it opens over the viewer instead of being clipped.
 .viewer-toolbar {
     position: relative; // anchor of the effect options popover
-    z-index: 20;        // the popover paints over the viewer
+    z-index: $z-toolbar; // the popover paints over the viewer
     flex: 0 0 auto;
     height: $viewer-toolbar-height;
     background-color: $color-bg-medium;
@@ -70,4 +60,15 @@
     padding: 0 1rem;
     overflow-x: auto;
     overflow-y: hidden;
+}
+
+// --------------------------------------------------------------------------
+// Fixed areas (footers)
+// --------------------------------------------------------------------------
+.footer-area {
+    flex: 0 0 auto;
+    padding: .75rem 1rem 1rem;
+    border-top: 1px solid $color-border;
+    background-color: $color-bg-light;
+    overflow-y: auto;
 }

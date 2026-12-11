@@ -18,7 +18,7 @@
 %btn-text {
     padding: .375rem .875rem;
     border-radius: $border-radius-base;
-    font-size: .85rem;
+    font-size: $font-size-md;
     cursor: pointer;
 }
 
@@ -119,5 +119,40 @@ button.toggle-btn {
         height: .4rem;
         border-radius: 50%;
         background-color: $color-accent-alt;
+    }
+}
+
+// Segmented control: a row of mutually exclusive buttons inside one frame
+// (launch quantization, hue note mapping). The component keeps its own class
+// for the segment width and icon size; the active segment takes the accent
+// color, like the shared toggles.
+%segmented {
+    display: flex;
+    flex-shrink: 0;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    overflow: hidden;
+}
+
+%segmented-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 1.625rem;
+    padding: 0 .25rem;
+    border: none;
+    border-left: 1px solid $color-border;
+    background: none;
+    color: $color-text-secondary;
+    cursor: pointer;
+    transition: background-color $transition-fast, color $transition-fast;
+
+    &:first-child { border-left: none; }
+
+    &:hover { color: $color-text-primary; }
+
+    &.active {
+        background-color: $color-accent;
+        color: #fff;
     }
 }

@@ -2,18 +2,14 @@
 // Synth play pattern (which steps of a synth's own tempo play a pixel)
 // ==========================================================================
 // A single line: the section title, up to 16 LFO-like dots (one per step) and
-// the two section buttons (− / +). Shown only while the option is enabled on
-// this card (.play-pattern-on, toggled by cards.js alongside the button's own
-// .active state). The grid is made of N-step sections, so every section end
-// gets a small gap; only the steps of the current length are visible.
+// the two section buttons (− / +). Shown only while the option is enabled:
+// the card is created with the shared .hidden class on the section, and
+// cards.js toggles it (the card keeps .play-pattern-on as its own state
+// marker). The grid is made of N-step sections, so every section end gets a
+// small gap; only the steps of the current length are visible.
 @use '../variables' as *;
 
-.synth-play-pattern-section { 
-    padding-top: 0;
-    display: none; 
-}
-
-.synth-block.play-pattern-on .synth-play-pattern-section { display: flex; }
+.synth-play-pattern-section { padding-top: 0; }
 
 // The title, the dots and the two buttons must share one line.
 .synth-play-pattern-section .synth-section-header {
@@ -38,6 +34,10 @@
 // One step: a small LFO-style dot, hollow when it is a rest and filled with
 // the active blue when it plays a pixel. The current playback step wears a
 // light halo; an unchecking refused by the invariant flashes red.
+// 11px wide on purpose: the sixteen steps share one row inside a ~26rem
+// card, so the 24px WCAG target size cannot be met here (and the spacing
+// exception is missed too). Documented, accepted: it is a compact editor,
+// not a primary action.
 .play-pattern-step {
     flex: 0 0 auto;
     width: .7rem;

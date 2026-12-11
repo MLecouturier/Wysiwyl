@@ -1,260 +1,14 @@
 // ==========================================================================
-// Image controls (left column, under the viewer) and the display group of
-// the viewer toolbar
-// ==========================================================================
-// The ids are JS hooks, never styled. The pure layout glue (rows, columns,
-// fillers) lives in the markup as utility classes; only components with
-// state or descendant rules are styled here.
-@use '../variables' as *;
-@use 'layout';
-
-.controls {
-    flex: 0 0 auto;
-}
-
-.controls-image {
-    @extend %panel;
-    padding: .5rem .5rem 0;
-}
-
-// Dedicated LFO column of the controls area: the space freed by the
-// metronome and chrono (now in the viewer toolbar). Same panel look as the
-// image tools; the compact graphs stack at its top, under a small heading.
-.controls-lfos {
-    @extend %panel;
-    flex: 0 0 30%;
-    min-width: 12rem;
-    padding: .5rem;
-}
-
-// Column heading, styled like the synth-card section titles
-.controls-lfos-title {
-    margin-bottom: .5rem;
-    font-size: .7rem;
-    font-weight: 600;
-    letter-spacing: .03em;
-    color: $color-text-muted;
-}
-
-// Mirror / display group of the viewer toolbar: projection toggle, effect
-// selector and its options, zone overlay and original/comparison toggle.
-.display-controls {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    gap: .5rem;
-    height: 100%;
-    padding-left: .75rem;
-    border-left: 1px solid $color-border;
-
-    .mirror-display {
-        flex: 0 0 auto;
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        gap: .5rem;
-    }
-
-    .mirror-controls-row {
-        flex: 0 0 auto;
-        display: flex;
-        align-items: center;
-        gap: .5rem;
-    }
-
-    .mirror-display-title {
-        line-height: 1.1;
-        font-size: .7rem;
-        font-weight: 600;
-        letter-spacing: .03em;
-        color: $color-text-muted;
-        white-space: nowrap;
-    }
-}
-
-// A column of grouped sliders, never wider than the sidebar
-.controls-set {
-    padding: 0 .5rem 0 .25rem;
-    max-width: $sidebar-width;
-    min-width: 0;
-}
-
-// Slider field: its title and value on one line, the range below. The
-// labels carry no class of their own (they are the grouping element of
-// every slider), hence the descendant selector.
-.controls label {
-    display: flex;
-    flex-direction: column;
-    gap: .25rem;
-    margin-top: .5rem;
-    font-size: .8rem;
-    color: $color-text-secondary;
-}
-
-// Title + value line of a slider field. Also hosts the LFO assignment
-// button (added by lfo.js) on the sliders that can be modulated.
-.control-head {
-    display: flex;
-    align-items: center;
-    gap: .375rem;
-    justify-content: space-between;
-}
-
-// The value sits against the right edge, so an optional assignment button
-// appended after it stays flush with it.
-.control-head .control-value {
-    margin-left: auto;
-}
-
-.control-value {
-    color: $color-text-muted;
-    font-variant-numeric: tabular-nums;
-}
-
-// The column slider shares its row with the tool buttons: no top margin
-// (scoped like the label rule above, which it must override)
-.controls .columns-control {
-    margin-top: 0;
-}
-
-// Controls locked while a synthesizer is playing
-.controls.locked label:has(input:disabled) {
-    opacity: .5;
-}
-
-// Inline entry opened by double-clicking the column count
-.grid-width-input {
-    width: 3.75rem;
-    padding: 1px .25rem;
-    border: 1px solid $color-accent;
-    border-radius: $border-radius-base;
-    outline: none;
-    background-color: $color-bg-light;
-    color: $color-text-primary;
-    font-size: .8rem;
-    text-align: right;
-}
-
-// Action panel of an interactive mode (crop, transform). Overlays the
-// sliders below (anchored on their .relative row) instead of pushing
-// them, so the image viewer keeps a constant size. Its rows are stacked.
-.mode-panel {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -.25rem;
-    height: 100%;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: .5rem;
-    padding: .5rem .75rem;
-    border: 1px solid $color-border;
-    border-radius: $border-radius-base;
-    background-color: $color-bg-panel;
-    box-shadow: $shadow-panel;
-}
-
-// Options popover of the active projection effect: opens under the viewer
-// toolbar (anchored on it) and floats over the top of the viewer, so the
-// bar itself stays a single line. Scrolls if an effect declares many
-// options.
-.effect-panel {
-    top: calc(100% + .25rem);
-    right: 1rem;
-    left: auto;
-    bottom: auto;
-    height: auto;
-    width: min(24rem, calc(100% - 2rem));
-    max-height: 60vh;
-    overflow-y: auto;
-}
-
-// Effect selector of the projection mirror, in the display group next to
-// the mirror buttons. Compact: the effect names must not stretch the bar.
-.mirror-effect-select {
-    max-width: 6rem;
-    font-size: .85rem;
-}
-
-// Synth selection row of a cursor-targeting effect (see effects.js):
-// one toggle per synthesizer, a disc tinted with its identification
-// color — filled when the effect applies, hollow when the synth is
-// excluded. The synth name only shows as a hover tooltip, keeping the
-// row to a minimum footprint. Wraps on narrow columns.
-.effect-synth-list {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: .375rem;
-}
-
-.effect-synth-toggle {
-    flex: 0 0 auto;
-    width: 1rem;
-    height: 1rem;
-    padding: 0;
-    border: 2px solid var(--synth-color, #808080);
-    border-radius: 50%;
-    background-color: transparent;
-    cursor: pointer;
-    transition: background-color $transition-fast, transform $transition-fast;
-
-    &[aria-pressed="true"] {
-        background-color: var(--synth-color, #808080);
-    }
-
-    &:hover {
-        transform: scale(1.15);
-    }
-}
-
-// Boolean option row of an effect panel (the drag effect's "colored"
-// tint): the option name on the left, an icon toggle button on the
-// right, highlighted with the accent when on (shared .icon-btn.active).
-.effect-option-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: .5rem;
-    margin-top: .5rem;
-    font-size: .8rem;
-    color: $color-text-secondary;
-}
-
-// Row of a mode panel: hint, ratio buttons or the apply/cancel actions
-.mode-bar {
-    display: flex;
-    align-items: center;
-    gap: .625rem;
-
-    // Compact sizing for the action buttons of a mode bar
-    button {
-        padding: .25rem .75rem;
-        font-size: .8rem;
-    }
-}
-
-// Forced aspect-ratio buttons of the crop bar (Free / 1:1 / 4:3 / 3:2 /
-// 16:9): the visuals come from .toggle-btn, the compact sizing from the
-// .mode-bar button rule above
-.ratio-group {
-    display: flex;
-    gap: .25rem;
-
-    button { min-width: 2.4rem; }
-}
-
-// ==========================================================================
 // Image modulation LFOs
 // ==========================================================================
-// Two widgets stacked in the dedicated column, next to the image tools.
+// Two widgets stacked in the dedicated LFO column, next to the image tools.
 // Each shows the waveform with a moving playhead, a power toggle and a
 // waveform cycler stacked on the right, and the frequency (drag over the
-// graph to set it) in the bottom-left corner. The assignment buttons
-// (added by lfo.js in each slider's .control-head) open the shared
-// .lfo-menu popover.
+// graph to set it) in the bottom-left corner. The assignment buttons (added
+// by lfo.js in each slider's .control-head) open the shared .lfo-menu popover.
+// The identification colors come from _variables.scss, exposed to the JS as
+// --lfo-N-color on :root (see _reset.scss).
+@use '../variables' as *;
 
 .lfos-set {
     display: flex;
@@ -317,9 +71,13 @@
 
 // The power button always wears the LFO's color — dimmed while the LFO is off,
 // full while it runs — so the two oscillators stay identifiable at a glance.
+// The `.active:hover` variant is required: the shared `.icon-btn.active:hover`
+// rule (_buttons.scss) is one class more specific and would grey the border of
+// a running LFO on hover (same workaround as .synth-eye-btn in _synth-card).
 .lfo-power,
 .lfo-power:hover,
-.lfo-power.active {
+.lfo-power.active,
+.lfo-power.active:hover {
     border-color: var(--lfo-color);
     color: var(--lfo-color);
 }
@@ -346,7 +104,7 @@
     border-radius: 2px;
     // Nearly opaque plate so the readout stays legible over the curve.
     background-color: rgba($color-bg-dark, .9);
-    font-size: .6rem;
+    font-size: $font-size-2xs;
     font-variant-numeric: tabular-nums;
     // Always in full color, whatever the LFO's state: the readout stays
     // legible and the LFO identifiable (the graph and glyph dim in JS).
@@ -377,7 +135,7 @@
     position: absolute;
     top: 50%;
     left: 0;
-    z-index: 2;
+    z-index: $z-ghost;
     width: .875rem;
     height: .875rem;
     border: .125rem solid var(--lfo-color, #{$color-accent});
@@ -390,6 +148,7 @@
 // Assignment slot appended next to an adjustment slider's value: a hollow
 // dot when unassigned, filled with the LFO's color when assigned.
 .lfo-assign-btn {
+    position: relative;
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
@@ -401,6 +160,14 @@
     background: transparent;
     cursor: pointer;
 
+    // The dot is 6px wide: the button keeps that footprint in the slider row
+    // but offers a 24px hit area (WCAG 2.2 target size) through its ::before.
+    &::before {
+        content: '';
+        position: absolute;
+        inset: -.25rem;
+        border-radius: 50%;
+    }
     .lfo-assign-dot {
         width: .6rem;
         height: .6rem;
@@ -420,7 +187,7 @@
 // Shared assignment popover, anchored under the clicked slider's button.
 .lfo-menu {
     position: fixed;
-    z-index: 900;
+    z-index: $z-popover;
     width: 15rem;
     padding: .5rem .625rem;
     border: 1px solid $color-border;
@@ -437,7 +204,7 @@
 }
 
 .lfo-menu-title {
-    font-size: .8rem;
+    font-size: $font-size-sm;
     font-weight: 600;
     color: $color-text-primary;
 }
@@ -468,7 +235,7 @@
     flex-direction: column;
     gap: .25rem;
     margin-top: .5rem;
-    font-size: .8rem;
+    font-size: $font-size-sm;
     color: $color-text-secondary;
 }
 

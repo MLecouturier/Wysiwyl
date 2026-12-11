@@ -6,12 +6,11 @@
 // drive the layout (contain-fit image, absolute overlay canvas), so the
 // projection matches the main viewer pixel for pixel — only the chrome
 // differs: full-bleed, solid black background for the projector.
-
-$mirror-bg: #000;
+@use 'variables' as *;
 
 html,
 body {
-    background-color: $mirror-bg;
+    background-color: $color-bg-mirror;
 }
 
 // Doubled class: must beat .image-viewer-container and the .content-area
@@ -25,33 +24,19 @@ body {
     border: none;
     border-radius: 0;
     background-image: none;
-    background-color: $mirror-bg;
+    background-color: $color-bg-mirror;
 }
 
-// Bottom and top layers of the projection stack: two canvases carrying the
-// two surfaces (which one is on top follows the layer order). The top one is
-// composited with the active effect's alpha mask (see mirror/view.js). Both
-// sit exactly on the viewer like the overlay canvases — the shared
-// .image-viewer img rule no longer applies to the bottom surface, which used
-// to be an <img>.
-.mirror-bottom,
-.mirror-top {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-}
+// The projection stack is made of layers that sit exactly on the viewer:
+// the two surface canvases (#mirror-bottom / #mirror-top — the top one is
+// composited with the active effect's alpha mask, see mirror/view.js), the
+// effect's colored trail and the zone/cursor overlays. They all reuse the
+// absolute full-frame layer of styles.css (.pixel-overlay class in
+// viewer.html); only the trail's blend mode is specific to the projection.
 
 // Colored layer of an effect (the drag effect's synth-colored trail):
-// a canvas stacked right over the two surfaces, blended against them in
-// 'screen' mode so the tint brightens the reveal instead of hiding it
-// (see mirror/view.js). Sits under the zone and cursor overlays.
+// blended against the surfaces in 'screen' mode so the tint brightens the
+// reveal instead of hiding it (see mirror/view.js).
 .trail-overlay {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
     mix-blend-mode: screen;
 }

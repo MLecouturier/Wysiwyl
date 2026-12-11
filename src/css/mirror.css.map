@@ -1,1 +1,1 @@
-{"version":3,"sourceRoot":"","sources":["../scss/mirror.scss"],"names":[],"mappings":"AAWA;AAAA;EAEI,kBAJQ;;;AASZ;EACI;EACA;;;AAGJ;EACI;EACA;EACA;EACA,kBAlBQ;;;AA2BZ;AAAA;EAEI;EACA;EACA;EACA;EACA;;;AAOJ;EACI;EACA;EACA;EACA;EACA;EACA","file":"mirror.css"}
+{"version":3,"sourceRoot":"","sources":["../scss/mirror.scss","../scss/_variables.scss"],"names":[],"mappings":"AAUA;AAAA;EAEI,kBCgDc;;;AD3ClB;EACI;EACA;;;AAGJ;EACI;EACA;EACA;EACA,kBCkCc;;;ADrBlB;EACI","file":"mirror.css"}

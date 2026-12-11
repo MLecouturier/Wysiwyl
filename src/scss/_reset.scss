@@ -20,9 +20,18 @@ html, body {
 }
 
 h2 {
-    font-size: 1.1rem;
+    font-size: $font-size-xl;
     margin-bottom: .25rem;
     color: $color-text-secondary;
+}
+
+// Design tokens the JS also needs, exposed as custom properties so the
+// stylesheet stays their single source: the LFO identification colors are
+// drawn on canvas by js/image/lfo.js (graph strokes, dots, button tints).
+:root {
+    --lfo-1-color: #{$color-lfo-1};
+    --lfo-2-color: #{$color-lfo-2};
+    --lfo-3-color: #{$color-lfo-3};
 }
 
 // Keyboard focus ring. Uses box-shadow rather than outline so it survives
@@ -34,7 +43,39 @@ h2 {
 }
 
 // The viewer is a programmatic focus sink (tabindex="-1"), never a real
-// keyboard stop: it must not draw a ring.
-#image-viewer-container:focus {
+// keyboard stop: it must not draw a ring. Styled by class: the id is a
+// JS hook only (see README front-end conventions).
+.image-viewer-container:focus {
     outline: none;
+}
+
+// Motion: honour the OS preference. The animations here (metronome beat
+// fade, refused play-pattern step, pulse flashes) carry no information the
+// static state doesn't already show, so they are shortened to a single
+// instant frame rather than removed — the `forwards`/`gone` end states still
+// apply, so nothing is left half-drawn.
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+// Scrollbars: thin, dark. The lists that must not show one opt out with the
+// %no-scrollbar placeholder (_placeholders.scss).
+::-webkit-scrollbar {
+    width: .5rem;
+}
+
+::-webkit-scrollbar-track {
+    background: $color-bg-dark;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: $color-bg-neutral;
+    border-radius: $border-radius-base;
 }

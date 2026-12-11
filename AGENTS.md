@@ -48,7 +48,9 @@ If a required tool is missing, report it instead of installing global tooling.
 
 - Keep it vanilla: no framework, bundler, or new dependency without a strong reason.
 - `id`s are `querySelector` hooks only; CSS never targets an id. Repeated elements use classes and `data-synth-id`.
-- Styling: utility classes (`_utilities.scss`, loaded last) + one component file per area (`scss/components/`) + runtime state classes (`.hidden`, `.active`, `.locked`…). The `@use` order in `styles.scss` is the cascade — do not reorder casually.
+- Styling: utility classes (`_utilities.scss`, loaded last) + one component file per area (`scss/components/`) + shared shapes as placeholders (`_placeholders.scss`, loaded with the foundations) + runtime state classes (`.hidden`, `.active`, `.locked`…). The `@use` order in `styles.scss` is the cascade — do not reorder casually. A large area may continue in adjacent files loaded right after it (`_synth-card` → `_synth-notes`, `_synth-velocity`, `_synth-info`).
+- Reuse the tokens of `_variables.scss` (type scale, z-index ladder, semantic colors and their `-solid` fill variants, radii, transitions) instead of literals.
+- Visibility goes through the shared `.hidden` utility toggled from JS; SCSS does not hide a live element with `display: none` behind a component-specific state class.
 - Semantic colors: blue = active, red = playing / destructive confirmation, green = transient confirmation.
 - Dynamic markup belongs in `src/templates/*.html`, not string-built in JS.
 - **Never edit `src/css/*.css` by hand**: they are compiled from SCSS and committed. Regenerate with the `sass` command above. `*.min.css` is untracked — leave it alone.

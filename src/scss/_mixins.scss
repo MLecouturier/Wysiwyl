@@ -71,6 +71,54 @@
 @mixin wheel-input {
     @include numeric-input;
     height: 1.625rem;
-    font-size: .78rem;
+    font-size: $font-size-sm;
     cursor: ns-resize;
+}
+
+// Launch button state machine, shared by the three play buttons (card, tab,
+// scene): green while idle, red while playing (stop affordance), amber while
+// the launch is armed, white on the beat pulse. Each component keeps its own
+// geometry; the border-color pairs are inert on the borderless variants.
+@mixin launch-states {
+    border-color: $color-accent-alt-solid;
+    background-color: $color-accent-alt-solid;
+    color: #fff;
+    transition: background-color $transition-fast,
+        color $transition-fast,
+        border-color $transition-fast;
+
+    &:hover {
+        border-color: $color-accent-alt-solid-hover;
+        background-color: $color-accent-alt-solid-hover;
+        color: #fff;
+    }
+
+    &.active {
+        border-color: $color-stop;
+        background-color: $color-stop;
+        color: #fff;
+
+        &:hover {
+            border-color: $color-stop-hover;
+            background-color: $color-stop-hover;
+        }
+    }
+
+    // Armed (waiting for its launch boundary): amber, pulsed on every beat by
+    // the metronome beat event. Distinct from the red playing state.
+    &.armed {
+        border-color: $color-selective;
+        background-color: $color-selective;
+        color: #fff;
+
+        &:hover {
+            border-color: $color-selective-hover;
+            background-color: $color-selective-hover;
+        }
+
+        &.pulse {
+            background-color: #fff;
+            color: $color-selective;
+        }
+    }
 }

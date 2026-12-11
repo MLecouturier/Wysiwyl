@@ -15,21 +15,7 @@ body {
   background-color: #000;
 }
 
-.mirror-bottom,
-.mirror-top {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
 .trail-overlay {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
   mix-blend-mode: screen;
 }
 

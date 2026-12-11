@@ -1,0 +1,32 @@
+// ==========================================================================
+// Placeholders
+// ==========================================================================
+// Shapes shared by several components: the component keeps its own class (the
+// markup never sees the placeholder) and @extend merges the selectors into a
+// single rule. Loaded with the foundations, before the components: a member
+// file uses it with  @use '../placeholders';
+@use 'variables' as *;
+
+// Small caption above a group of controls: the viewer toolbar groups
+// (metronome, chrono, display), the synth list header, the scenes panel and
+// the LFO column all label their block this way.
+%section-title {
+    line-height: 1.1;
+    font-size: $font-size-xs;
+    font-weight: 600;
+    letter-spacing: .03em;
+    color: $color-text-muted;
+    white-space: nowrap;
+}
+
+// Raised block of the left column (image tools, LFO column)
+%panel {
+    border-radius: $border-radius-base;
+    background-color: $color-bg-light;
+}
+
+// Hidden scrollbar of the scrolling lists (synth tabs, synth cards, scenes,
+// scene synth row, viewer toolbar row): they scroll without showing a bar.
+%no-scrollbar {
+    &::-webkit-scrollbar { display: none; }
+}

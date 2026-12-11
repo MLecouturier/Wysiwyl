@@ -1,0 +1,141 @@
+// ==========================================================================
+// Image controls (left column, under the viewer)
+// ==========================================================================
+// The ids are JS hooks, never styled. The pure layout glue (rows, columns,
+// fillers) lives in the markup as utility classes; only components with
+// state or descendant rules are styled here. The display group of the viewer
+// toolbar lives in _mirror-controls.scss, the modulators in _lfo.scss.
+@use '../variables' as *;
+@use '../placeholders';
+
+.controls {
+    flex: 0 0 auto;
+}
+
+.controls-image {
+    @extend %panel;
+    padding: .5rem .5rem 0;
+}
+
+// Dedicated LFO column of the controls area: the space freed by the
+// metronome and chrono (now in the viewer toolbar). Same panel look as the
+// image tools; the compact graphs stack at its top, under a small heading.
+.controls-lfos {
+    @extend %panel;
+    flex: 0 0 30%;
+    min-width: 12rem;
+    padding: .5rem;
+}
+
+// Column heading, styled like the synth-card section titles
+.controls-lfos-title {
+    @extend %section-title;
+    margin-bottom: .5rem;
+}
+
+// A column of grouped sliders, never wider than the sidebar
+.controls-set {
+    padding: 0 .5rem 0 .25rem;
+    max-width: $sidebar-width;
+    min-width: 0;
+}
+
+// Slider field: its title and value on one line, the range below. The
+// labels carry no class of their own (they are the grouping element of
+// every slider), hence the descendant selector.
+.controls label {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    margin-top: .5rem;
+    font-size: $font-size-sm;
+    color: $color-text-secondary;
+}
+
+// Title + value line of a slider field. Also hosts the LFO assignment
+// button (added by lfo.js) on the sliders that can be modulated.
+.control-head {
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+    justify-content: space-between;
+}
+
+// The value sits against the right edge, so an optional assignment button
+// appended after it stays flush with it.
+.control-head .control-value {
+    margin-left: auto;
+}
+
+.control-value {
+    color: $color-text-muted;
+    font-variant-numeric: tabular-nums;
+}
+
+// The column slider shares its row with the tool buttons: no top margin
+// (scoped like the label rule above, which it must override)
+.controls .columns-control {
+    margin-top: 0;
+}
+
+// Controls locked while a synthesizer is playing
+.controls.locked label:has(input:disabled) {
+    opacity: .5;
+}
+
+// Inline entry opened by double-clicking the column count
+.grid-width-input {
+    width: 3.75rem;
+    padding: 1px .25rem;
+    border: 1px solid $color-accent;
+    border-radius: $border-radius-base;
+    outline: none;
+    background-color: $color-bg-light;
+    color: $color-text-primary;
+    font-size: $font-size-sm;
+    text-align: right;
+}
+
+// Action panel of an interactive mode (crop, transform). Overlays the
+// sliders below (anchored on their .relative row) instead of pushing
+// them, so the image viewer keeps a constant size. Its rows are stacked.
+.mode-panel {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -.25rem;
+    height: 100%;
+    z-index: $z-raised;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: .5rem;
+    padding: .5rem .75rem;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    background-color: $color-bg-panel;
+    box-shadow: $shadow-panel;
+}
+
+// Row of a mode panel: hint, ratio buttons or the apply/cancel actions
+.mode-bar {
+    display: flex;
+    align-items: center;
+    gap: .625rem;
+
+    // Compact sizing for the action buttons of a mode bar
+    button {
+        padding: .25rem .75rem;
+        font-size: $font-size-sm;
+    }
+}
+
+// Forced aspect-ratio buttons of the crop bar (Free / 1:1 / 4:3 / 3:2 /
+// 16:9): the visuals come from .toggle-btn, the compact sizing from the
+// .mode-bar button rule above
+.ratio-group {
+    display: flex;
+    gap: .25rem;
+
+    button { min-width: 2.4rem; }
+}

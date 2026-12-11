@@ -6,6 +6,7 @@
 // synth, freezes when none plays anymore) and the button that zeroes it.
 // The reset button reuses the shared .icon-btn look (see _buttons.scss).
 @use '../variables' as *;
+@use '../placeholders';
 
 .chrono-area {
     flex: 1 0 25%;
@@ -19,12 +20,7 @@
 }
 
 .chrono-title {
-    line-height: 1.1;
-    font-size: .7rem;
-    font-weight: 600;
-    letter-spacing: .03em;
-    color: $color-text-muted;
-    white-space: nowrap;
+    @extend %section-title;
 }
 
 .chrono-controls {
@@ -38,7 +34,7 @@
 // Tabular figures: every digit has a constant width, so the readout
 // doesn't jitter while counting
 .timer {
-    font-size: 1rem;
+    font-size: $font-size-lg;
     font-variant-numeric: tabular-nums;
     line-height: 1;
     color: $color-text-primary;

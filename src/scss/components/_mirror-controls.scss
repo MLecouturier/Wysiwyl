@@ -1,0 +1,109 @@
+// ==========================================================================
+// Display (projection mirror) group of the viewer toolbar
+// ==========================================================================
+// Projection toggle, effect selector and its options, zone overlay and the
+// original/comparison toggle. Loaded after _image-controls.scss: the effect
+// popover (.effect-panel) refines the shared .mode-panel of the image tools.
+@use '../variables' as *;
+@use '../placeholders';
+
+// Mirror / display group of the viewer toolbar: projection toggle, effect
+// selector and its options, zone overlay and original/comparison toggle.
+.display-controls {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    height: 100%;
+    padding-left: .75rem;
+    border-left: 1px solid $color-border;
+}
+
+// Column of the display title and its rows, inside the display group
+.mirror-display {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: .5rem;
+}
+
+.mirror-controls-row {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.mirror-display-title {
+    @extend %section-title;
+}
+
+// Options popover of the active projection effect: opens under the viewer
+// toolbar (anchored on it) and floats over the top of the viewer, so the
+// bar itself stays a single line. Scrolls if an effect declares many
+// options.
+.effect-panel {
+    top: calc(100% + .25rem);
+    right: 1rem;
+    left: auto;
+    bottom: auto;
+    height: auto;
+    width: min(24rem, calc(100% - 2rem));
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+// Effect selector of the projection mirror, in the display group next to
+// the mirror buttons. Compact: the effect names must not stretch the bar.
+.mirror-effect-select {
+    max-width: 6rem;
+    font-size: $font-size-md;
+}
+
+// Synth selection row of a cursor-targeting effect (see effects.js):
+// one toggle per synthesizer, a disc tinted with its identification
+// color — filled when the effect applies, hollow when the synth is
+// excluded. The synth name only shows as a hover tooltip, keeping the
+// row to a minimum footprint. Wraps on narrow columns.
+.effect-synth-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .375rem;
+}
+
+.effect-synth-toggle {
+    flex: 0 0 auto;
+    // 24px: the WCAG 2.2 minimum target size (the disc fills the whole
+    // button, so the visual dot is the target)
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 2px solid var(--synth-color, #808080);
+    border-radius: 50%;
+    background-color: transparent;
+    cursor: pointer;
+    transition: background-color $transition-fast, transform $transition-fast;
+
+    &[aria-pressed="true"] {
+        background-color: var(--synth-color, #808080);
+    }
+
+    &:hover {
+        transform: scale(1.15);
+    }
+}
+
+// Boolean option row of an effect panel (the drag effect's "colored"
+// tint): the option name on the left, an icon toggle button on the
+// right, highlighted with the accent when on (shared .icon-btn.active).
+.effect-option-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-top: .5rem;
+    font-size: $font-size-sm;
+    color: $color-text-secondary;
+}

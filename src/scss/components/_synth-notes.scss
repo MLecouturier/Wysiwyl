@@ -1,0 +1,187 @@
+// ==========================================================================
+// Synth card — pixel → note mapping, voices and note lengths
+// ==========================================================================
+// Continuation of _synth-card.scss, loaded right after it: the hue → note
+// mode and its rulers, the mono/poly voice toggles with their note ranges,
+// then the note-length and articulation buttons. Same flat, namespaced rules.
+@use '../variables' as *;
+@use 'buttons';
+
+// --------------------------------------------------------------------------
+// Hue mapping, voices: mode, note ranges, R/G/B channels
+// --------------------------------------------------------------------------
+// Monophonic hue -> note mapping (Off | sectors low -> high | sectors high
+// -> low): a compact segmented control in the hue-shift header, same look as
+// the launch-quantization group of the synth list.
+.synth-note-mapping {
+    @extend %segmented;
+}
+
+.synth-note-mapping-btn {
+    @extend %segmented-btn;
+    min-width: 1.625rem;
+
+    .material-symbols-outlined { font-size: 1.05rem; }
+
+    // Same icon as the ascending segment, mirrored for the descending one.
+    &[data-mapping="sectors_descending"] .material-symbols-outlined {
+        transform: scaleX(-1);
+    }
+}
+
+// Rulers under the hue-shift gradient: the sector boundaries/notes in the
+// sector modes, or the selected note ranges in the linear mode, each
+// occupying its share of the track. The gradient is anchored on the thumb,
+// so a track position represents the shifted hue: the rulers stay in place
+// while the colours slide underneath when the shift moves.
+.hue-ruler {
+    position: relative;
+    flex: 1 0 100%;
+    height: .85rem;
+    margin-top: -.2rem;
+    overflow: hidden;
+}
+
+.hue-sector-tick {
+    position: absolute;
+    top: 0;
+    width: 1px;
+    height: .3rem;
+    background-color: $color-border;
+    transform: translateX(-50%);
+}
+
+// Ruler labels under the hue gradient: the sector boundaries and the selected
+// note ranges share the same micro type; each labels itself (see
+// .hue-range-label-* for the anchoring).
+.hue-sector-label,
+.hue-range-label {
+    position: absolute;
+    top: .24rem;
+    font-size: $font-size-3xs;
+    line-height: 1;
+    color: $color-text-muted;
+    white-space: nowrap;
+}
+
+// A sector label sits on its tick, hence the centering shift
+.hue-sector-label { transform: translateX(-50%); }
+
+// Linear mapping: one translucent block per selected range, bordered to show
+// its bounds, with the low note value at its left edge and the high note
+// value at its right edge.
+.hue-range-segment {
+    position: absolute;
+    top: 2px;
+    height: 2px;
+    box-sizing: border-box;
+    background-color: rgba($color-accent, .28);
+    border-left: 2px solid $color-border;
+    border-right: 2px solid $color-border;
+    border-radius: 2px;
+}
+
+.hue-range-label-low { left: .15rem; }
+.hue-range-label-high { right: .15rem; }
+
+// A one-note range has no two distinct bounds: centre its single value.
+.hue-range-label-single {
+    left: 50%;
+    transform: translateX(-50%);
+}
+
+// Segmented monophonic/polyphonic control: the look comes from the
+// shared .toggle-btn, this rule only handles the layout
+.synth-mode-btn { flex-grow: 1; }
+
+.synth-mode-panel {
+    display: flex;
+    flex-direction: column;
+}
+
+// Poly voices: the panel takes the whole row, so the R/G/B groups
+// spread like the mono note-range row
+.synth-voices .synth-mode-panel {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.synth-channel-toggles {
+    display: flex;
+    gap: .5rem;
+}
+
+// Wrapper of one voice: its toggle button + its note-range filter
+.synth-channel-toggle-group {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+}
+
+// Bass / medium / treble range filter (mono panel + each poly voice)
+.synth-note-range {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .25rem;
+}
+
+// R/G/B voice toggles: documented exception to the common toggle style —
+// the color IS the meaning (red/green/blue channel of the pixel), so the
+// active state keeps its semantic color instead of accent
+.synth-channel-toggle {
+    flex: 1 1 0;
+    height: 1.75rem;
+    padding: 0;
+    border-radius: $border-radius-base;
+    border: 1px solid $color-disactivated;
+    background-color: $color-disactivated;
+    color: $color-text-muted;
+    font-weight: bold;
+    font-size: $font-size-md;
+    cursor: pointer;
+    transition: background-color $transition-fast, color $transition-fast, border-color $transition-fast;
+
+    &.active { color: #fff; }
+
+    @each $channel, $color in ("red": $color-red, "green": $color-green, "blue": $color-blue) {
+        &.channel-#{$channel} {
+            &.active {
+                background-color: $color;
+                border-color: $color;
+            }
+
+            &:not(.active):hover { border-color: $color; }
+        }
+    }
+
+    // The pixel's green channel is far brighter than its red and blue: white
+    // on it only reaches 2.2:1, dark text 7.7:1.
+    &.channel-green.active { color: $color-bg-dark; }
+}
+
+// --------------------------------------------------------------------------
+// Note lengths & articulation
+// --------------------------------------------------------------------------
+// Glyph toggles (musical symbols instead of Material icons): standard
+// .icon-btn look, just a slightly larger glyph
+.synth-note-range button,
+.note-length-btn {
+    font-size: $font-size-lg;
+}
+
+// Binary/ternary toggle: a plain "3" marks the triplet division
+.synth-note-length-ternary { font-weight: 600; }
+
+// Legato tie is only meaningful with the sustain on: greyed out (kept
+// clickable, value preserved) while the sustain is off.
+.synth-note-legato.inactive { opacity: .45; }
+
+// The five note-length buttons, mirrored when the mapping is reversed
+.synth-note-lengths { 
+    display: flex; 
+    gap: .25rem;
+}
+.synth-note-length-section.reversed .synth-note-lengths { flex-direction: row-reverse; }
+

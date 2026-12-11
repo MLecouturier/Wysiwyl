@@ -1,0 +1,34 @@
+// ==========================================================================
+// Contextual help popup (live-help mode)
+// ==========================================================================
+// Floats near the hovered control. pointer-events:none keeps it from
+// intercepting the hover that shows it. Built dynamically by main.js
+// (id #help-popup = JS hook).
+@use '../variables' as *;
+
+.help-popup {
+    position: fixed;
+    z-index: $z-help;
+    max-width: 18rem;
+    background-color: $color-bg-panel;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    padding: .5rem .75rem;
+    box-shadow: $shadow-popover;
+    pointer-events: none;
+
+    .help-heading {
+        margin-bottom: .25rem;
+        font-size: $font-size-sm;
+        font-weight: 600;
+        color: $color-text-primary;
+    }
+
+    .help-body {
+        font-size: $font-size-sm;
+        line-height: 1.4;
+        // Renders the \n line breaks of the help.* i18n strings
+        white-space: pre-line;
+        color: $color-text-secondary;
+    }
+}
