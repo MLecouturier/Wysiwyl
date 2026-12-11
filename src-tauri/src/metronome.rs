@@ -1709,18 +1709,27 @@ fn length_beats(length: NoteLength, ternary: bool) -> f64 {
 /// shortest length and the brightest the longest; `note_length_reversed`
 /// flips the direction.
 fn pick_note_length(synth: &Synth, brightness_level: u8) -> f64 {
-    let mut lengths: Vec<f64> = synth
-        .config
-        .note_lengths
-        .iter()
-        .map(|&l| length_beats(l, synth.config.note_length_ternary))
-        .collect();
+    // At most five lengths are offered (`NoteLength` has five variants and
+    // the list is deduplicated): a stack array keeps this allocation free,
+    // and it runs once per played pixel.
+    let mut lengths = [0.0f64; 5];
+    let mut n = 0;
+    for &length in &synth.config.note_lengths {
+        if n == lengths.len() {
+            break;
+        }
+        lengths[n] = length_beats(length, synth.config.note_length_ternary);
+        n += 1;
+    }
+    if n == 0 {
+        return 1.0; // defensive: sanitized lists are never empty
+    }
+    let lengths = &mut lengths[..n];
     if synth.config.note_length_reversed {
         lengths.sort_by(|a, b| b.partial_cmp(a).unwrap());
     } else {
         lengths.sort_by(|a, b| a.partial_cmp(b).unwrap());
     }
-    let n = lengths.len();
     let idx = (brightness_level as usize * n / 128).min(n - 1);
     lengths[idx]
 }
@@ -1802,36 +1811,64 @@ fn apply_accent(velocity: u8, percent: u8) -> u8 {
     ((velocity as u32 * percent as u32) / 100).clamp(1, 127) as u8
 }
 
-/// Collects the (low, high) bounds of the enabled sub-ranges. Toggles are
-/// cumulative: the allowed range is the union of the enabled sub-ranges;
-/// the bounds are user-configurable (`AppConfig::note_range_bounds`).
-fn active_note_ranges(bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<(u8, u8)> {
-    bounds
-        .iter()
-        .zip(toggles.iter())
-        .filter(|(_, &on)| on)
-        .map(|(&(lo, hi), _)| (lo, hi))
-        .collect()
+/// The union of the enabled note-range sub-ranges, sorted and merged so their
+/// pitches are walked exactly once in ascending order. At most three entries
+/// (there are three sub-ranges), so the whole thing lives on the stack: the
+/// note mapping runs once per pixel and per voice on the metronome thread, and
+/// must not touch the allocator there. An empty union means no sub-range is
+/// enabled (the full 0–127 range is used).
+#[derive(Clone, Copy, Default)]
+struct NoteRanges {
+    ranges: [(u8, u8); 3],
+    len: usize,
 }
 
-/// Sorts the enabled sub-ranges and merges the overlapping/adjacent ones
-/// so their union is walked exactly once, in ascending order. An empty
-/// result means no sub-range is enabled (the full 0–127 range is used).
-fn merged_note_ranges(bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<(u8, u8)> {
-    let mut allowed = active_note_ranges(bounds, toggles);
-    allowed.sort_unstable();
-    let mut merged: Vec<(u8, u8)> = Vec::with_capacity(allowed.len());
-    for &(lo, hi) in &allowed {
-        match merged.last_mut() {
-            Some(last) if lo as i32 <= last.1 as i32 + 1 => {
-                if hi > last.1 {
-                    last.1 = hi;
+impl NoteRanges {
+    fn new(bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Self {
+        // Insertion sort of the enabled sub-ranges (three items at most)
+        let mut sorted = [(0u8, 0u8); 3];
+        let mut sorted_len = 0;
+        for (i, &on) in toggles.iter().enumerate() {
+            if !on {
+                continue;
+            }
+            let range = bounds[i];
+            let mut at = sorted_len;
+            while at > 0 && sorted[at - 1] > range {
+                sorted[at] = sorted[at - 1];
+                at -= 1;
+            }
+            sorted[at] = range;
+            sorted_len += 1;
+        }
+
+        // Merge the overlapping or adjacent ones
+        let mut merged = Self::default();
+        for &(lo, hi) in &sorted[..sorted_len] {
+            if merged.len > 0 {
+                let last = &mut merged.ranges[merged.len - 1];
+                if lo as i32 <= last.1 as i32 + 1 {
+                    if hi > last.1 {
+                        last.1 = hi;
+                    }
+                    continue;
                 }
             }
-            _ => merged.push((lo, hi)),
+            merged.ranges[merged.len] = (lo, hi);
+            merged.len += 1;
         }
+        merged
     }
-    merged
+
+    /// No sub-range enabled: every pitch is allowed.
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The merged ranges, ascending (empty = the full 0–127 range).
+    fn get(&self) -> &[(u8, u8)] {
+        &self.ranges[..self.len]
+    }
 }
 
 /// Rescales a normalized value (0.0–1.0) proportionally across the enabled
@@ -1840,81 +1877,88 @@ fn merged_note_ranges(bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<(u8, u
 /// last one as the value increases. With several disjoint sub-ranges
 /// enabled, the sweep walks through each of them in order, skipping the
 /// gaps. With no sub-range enabled, the full MIDI range (0–127) is used.
-fn rescale_into_range(normalized: f32, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> u8 {
-    let merged = merged_note_ranges(bounds, toggles);
-    if merged.is_empty() {
+fn rescale_into_range(normalized: f32, ranges: &NoteRanges) -> u8 {
+    if ranges.is_empty() {
         return (normalized.clamp(0.0, 1.0) * 127.0).round() as u8;
     }
 
     // Index of the note within the concatenated playable notes (inclusive bounds)
-    let total: i32 = merged
+    let total: i32 = ranges
+        .get()
         .iter()
         .map(|&(lo, hi)| hi as i32 - lo as i32 + 1)
         .sum();
     let mut index = (normalized.clamp(0.0, 1.0) * (total - 1) as f32).round() as i32;
-    for &(lo, hi) in &merged {
+    for &(lo, hi) in ranges.get() {
         let span = hi as i32 - lo as i32 + 1;
         if index < span {
             return (lo as i32 + index) as u8;
         }
         index -= span;
     }
-    merged[merged.len() - 1].1
+    ranges.get().last().map_or(0, |&(_, hi)| hi)
 }
 
-/// All pitches (0–127) a synth may land on: those within its merged
-/// enabled note-range sub-ranges (the full 0–127 range when none is
-/// enabled) that also belong to its scale, relative to its tonic.
-/// The result is sorted ascending; it can be empty when the ranges are
-/// too narrow to contain any degree of the scale.
-fn allowed_pitches(synth: &Synth, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<u8> {
+/// Snaps a note to the nearest pitch allowed by the ranges and the scale (the
+/// nearest degree within the enabled ranges). Ties go to the lower pitch; a
+/// note already allowed is returned unchanged, and a note with no allowed
+/// pitch at all is returned as-is (a range too narrow for the scale falls back
+/// to the unquantized pitch rather than going silent).
+///
+/// Allocation free: it scans outwards from the note inside each range (a scale
+/// has at least one degree, so 12 semitones always reach one) instead of
+/// materializing the allowed set.
+fn snap_to_scale(synth: &Synth, note: u8, ranges: &NoteRanges) -> u8 {
+    /// Semitones to scan on each side: a scale holds at least one degree, so
+    /// twelve consecutive semitones always reach one.
+    const OCTAVE: usize = 12;
+    let root = synth.config.scale_root as i16;
     let intervals = &synth.config.scale.notes;
-    let ranges = merged_note_ranges(bounds, toggles);
-    let ranges = if ranges.is_empty() {
-        vec![(0u8, 127u8)]
+    let allowed = |n: i16| intervals.contains(&((n - root).rem_euclid(12) as u8));
+
+    // A single full range when no sub-range is enabled (the linear mapping).
+    const FULL: [(u8, u8); 1] = [(0, 127)];
+    let scan: &[(u8, u8)] = if ranges.is_empty() {
+        &FULL
     } else {
-        ranges
+        ranges.get()
     };
-    let mut out = Vec::new();
-    for &(lo, hi) in &ranges {
-        for note in lo..=hi {
-            let rel = (note as i16 - synth.config.scale_root as i16).rem_euclid(12) as u8;
-            if intervals.contains(&rel) {
-                out.push(note);
+
+    let mut below: Option<u8> = None;
+    let mut above: Option<u8> = None;
+    for &(lo, hi) in scan {
+        let (lo, hi) = (lo as i16, hi as i16);
+        // Nearest allowed pitch at or below the note, in this range
+        for n in (lo..=note.min(hi as u8) as i16).rev().take(OCTAVE) {
+            if allowed(n) {
+                if below.is_none_or(|b| n > b as i16) {
+                    below = Some(n as u8);
+                }
+                break;
+            }
+        }
+        // Nearest allowed pitch at or above the note, in this range
+        for n in (note.max(lo as u8) as i16..=hi).take(OCTAVE) {
+            if allowed(n) {
+                if above.is_none_or(|a| n < a as i16) {
+                    above = Some(n as u8);
+                }
+                break;
             }
         }
     }
-    out
-}
 
-/// Snaps a note to the nearest pitch of the allowed set (the nearest
-/// scale degree within the enabled ranges). Ties go to the lower pitch.
-/// A note already in the set is returned unchanged; an empty set returns
-/// the note as-is (a range too narrow for the scale falls back to the
-/// unquantized pitch rather than going silent).
-fn snap_to_allowed(note: u8, allowed: &[u8]) -> u8 {
-    match allowed.binary_search(&note) {
-        Ok(_) => note,
-        Err(idx) => {
-            let lower = if idx > 0 {
-                Some(allowed[idx - 1])
+    match (below, above) {
+        (Some(lo), Some(hi)) => {
+            if note - lo <= hi - note {
+                lo
             } else {
-                None
-            };
-            let upper = allowed.get(idx).copied();
-            match (lower, upper) {
-                (Some(lo), Some(hi)) => {
-                    if note - lo <= hi - note {
-                        lo
-                    } else {
-                        hi
-                    }
-                }
-                (Some(lo), None) => lo,
-                (None, Some(hi)) => hi,
-                (None, None) => note,
+                hi
             }
         }
+        (Some(lo), None) => lo,
+        (None, Some(hi)) => hi,
+        (None, None) => note,
     }
 }
 
@@ -1928,11 +1972,12 @@ fn effective_note_for(
     bounds: &[(u8, u8); 3],
     toggles: &[bool; 3],
 ) -> u8 {
-    let note = rescale_into_range(normalized, bounds, toggles);
+    let ranges = NoteRanges::new(bounds, toggles);
+    let note = rescale_into_range(normalized, &ranges);
     if synth.config.scale.is_chromatic() {
         note
     } else {
-        snap_to_allowed(note, &allowed_pitches(synth, bounds, toggles))
+        snap_to_scale(synth, note, &ranges)
     }
 }
 
@@ -1946,26 +1991,42 @@ pub(crate) struct HueSector {
     pub end: f64,
 }
 
-/// Splits the hue circle (after the hue shift) into one equal sector per
-/// scale degree: sector 0 starts on the tonic, then the degrees follow in
-/// ascending order (`scale.notes + root`, modulo 12). An empty scale has no
-/// sector (defensive: sanitized scales always hold at least one note).
-fn hue_sectors(scale: &Scale, root: u8) -> Vec<HueSector> {
-    let count = scale.notes.len();
-    if count == 0 {
-        return Vec::new();
+/// The hue circle split into one equal sector per scale degree, on the stack:
+/// the sector mapping runs once per pixel on the metronome thread. Sector 0
+/// starts on the tonic, then the degrees follow in ascending order
+/// (`scale.notes + root`, modulo 12). A sanitized scale never holds more than
+/// twelve notes; a defensively truncated one simply spans fewer sectors.
+#[derive(Clone, Copy)]
+struct HueSectors {
+    items: [HueSector; 12],
+    len: usize,
+}
+
+impl HueSectors {
+    fn new(scale: &Scale, root: u8) -> Self {
+        let filled = HueSector {
+            pitch_class: 0,
+            start: 0.0,
+            end: 0.0,
+        };
+        let mut items = [filled; 12];
+        let count = scale.notes.len().min(items.len());
+        if count > 0 {
+            let width = 360.0 / count as f64;
+            for (i, &offset) in scale.notes.iter().take(count).enumerate() {
+                items[i] = HueSector {
+                    pitch_class: ((root as u16 + offset as u16) % 12) as u8,
+                    start: i as f64 * width,
+                    end: (i as f64 + 1.0) * width,
+                };
+            }
+        }
+        Self { items, len: count }
     }
-    let width = 360.0 / count as f64;
-    scale
-        .notes
-        .iter()
-        .enumerate()
-        .map(|(i, &offset)| HueSector {
-            pitch_class: ((root as u16 + offset as u16) % 12) as u8,
-            start: i as f64 * width,
-            end: (i as f64 + 1.0) * width,
-        })
-        .collect()
+
+    fn as_slice(&self) -> &[HueSector] {
+        &self.items[..self.len]
+    }
 }
 
 /// Locates a shifted hue on the sector ruler: returns the sector index and
@@ -1989,22 +2050,33 @@ fn sector_position(hue: f64, sectors: &[HueSector]) -> Option<(usize, f64)> {
     Some((index, p))
 }
 
-/// Every MIDI pitch of one class within the merged enabled ranges, ascending.
+/// Highest number of times one pitch class occurs in the MIDI range (every
+/// twelfth note from 0 to 127): the sector mapping keeps them in a stack array.
+const MAX_CLASS_PITCHES: usize = 11;
+
+/// Every MIDI pitch of one class within the merged enabled ranges, ascending,
+/// written into a stack buffer (see [`MAX_CLASS_PITCHES`]).
 /// No filter enabled = full 0–127, like the linear mapping.
-fn pitches_of_class(pc: u8, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<u8> {
-    let mut ranges = merged_note_ranges(bounds, toggles);
-    if ranges.is_empty() {
-        ranges.push((0, 127));
-    }
-    let mut out = Vec::new();
-    for (lo, hi) in ranges {
-        for note in lo..=hi {
-            if note % 12 == pc {
-                out.push(note);
-            }
+fn pitches_of_class(pc: u8, ranges: &NoteRanges) -> ([u8; MAX_CLASS_PITCHES], usize) {
+    let mut out = [0u8; MAX_CLASS_PITCHES];
+    let mut len = 0;
+    const FULL: [(u8, u8); 1] = [(0, 127)];
+    let scan: &[(u8, u8)] = if ranges.is_empty() {
+        &FULL
+    } else {
+        ranges.get()
+    };
+    for &(lo, hi) in scan {
+        // First note of the class at or above `lo`, then every twelfth
+        let offset = (pc as i32 - lo as i32).rem_euclid(12);
+        let mut note = lo as i32 + offset;
+        while note <= hi as i32 && len < out.len() {
+            out[len] = note as u8;
+            len += 1;
+            note += 12;
         }
     }
-    out
+    (out, len)
 }
 
 /// Sector mapping of a shifted hue: the sector picks the scale degree, then
@@ -2018,15 +2090,15 @@ fn sector_note_for(
     toggles: &[bool; 3],
     descending: bool,
 ) -> u8 {
-    let sectors = hue_sectors(&synth.config.scale, synth.config.scale_root);
-    let Some((index, p)) = sector_position(shifted_hue as f64, &sectors) else {
+    let sectors = HueSectors::new(&synth.config.scale, synth.config.scale_root);
+    let Some((index, p)) = sector_position(shifted_hue as f64, sectors.as_slice()) else {
         return effective_note_for(synth, shifted_hue / 360.0, bounds, toggles);
     };
-    let pitches = pitches_of_class(sectors[index].pitch_class, bounds, toggles);
-    if pitches.is_empty() {
+    let ranges = NoteRanges::new(bounds, toggles);
+    let (pitches, k) = pitches_of_class(sectors.as_slice()[index].pitch_class, &ranges);
+    if k == 0 {
         return effective_note_for(synth, shifted_hue / 360.0, bounds, toggles);
     }
-    let k = pitches.len();
     let rank = ((p * k as f64).floor() as usize).min(k - 1);
     if descending {
         pitches[k - 1 - rank]
@@ -3409,7 +3481,7 @@ pub fn step_synth(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{ChannelVoice, RecordedNote, Scale};
+    use crate::state::{ChannelVoice, RecordedNote};
 
     const BOUNDS: [(u8, u8); 3] = [(21, 47), (48, 71), (72, 108)];
 
@@ -3640,19 +3712,34 @@ mod tests {
 
     #[test]
     fn no_range_enabled_uses_full_midi_range() {
-        assert_eq!(rescale_into_range(0.0, &BOUNDS, &[false; 3]), 0);
-        assert_eq!(rescale_into_range(0.5, &BOUNDS, &[false; 3]), 64);
-        assert_eq!(rescale_into_range(1.0, &BOUNDS, &[false; 3]), 127);
+        assert_eq!(
+            rescale_into_range(0.0, &NoteRanges::new(&BOUNDS, &[false; 3])),
+            0
+        );
+        assert_eq!(
+            rescale_into_range(0.5, &NoteRanges::new(&BOUNDS, &[false; 3])),
+            64
+        );
+        assert_eq!(
+            rescale_into_range(1.0, &NoteRanges::new(&BOUNDS, &[false; 3])),
+            127
+        );
     }
 
     #[test]
     fn single_range_rises_gradually_from_low_to_high() {
         // Medium only [48, 71]: hue 0° -> 48, hue 360° -> 71, no jumps
         let toggles = [false, true, false];
-        assert_eq!(rescale_into_range(0.0, &BOUNDS, &toggles), 48);
-        assert_eq!(rescale_into_range(1.0, &BOUNDS, &toggles), 71);
+        assert_eq!(
+            rescale_into_range(0.0, &NoteRanges::new(&BOUNDS, &toggles)),
+            48
+        );
+        assert_eq!(
+            rescale_into_range(1.0, &NoteRanges::new(&BOUNDS, &toggles)),
+            71
+        );
         let notes: Vec<u8> = (0..=100)
-            .map(|i| rescale_into_range(i as f32 / 100.0, &BOUNDS, &toggles))
+            .map(|i| rescale_into_range(i as f32 / 100.0, &NoteRanges::new(&BOUNDS, &toggles)))
             .collect();
         for w in notes.windows(2) {
             let step = w[1] as i32 - w[0] as i32;
@@ -3665,10 +3752,16 @@ mod tests {
         // Bass [21, 47] + treble [72, 108]: the sweep climbs the bass range
         // then the treble range, never landing in the 48–71 gap
         let toggles = [true, false, true];
-        assert_eq!(rescale_into_range(0.0, &BOUNDS, &toggles), 21);
-        assert_eq!(rescale_into_range(1.0, &BOUNDS, &toggles), 108);
+        assert_eq!(
+            rescale_into_range(0.0, &NoteRanges::new(&BOUNDS, &toggles)),
+            21
+        );
+        assert_eq!(
+            rescale_into_range(1.0, &NoteRanges::new(&BOUNDS, &toggles)),
+            108
+        );
         let notes: Vec<u8> = (0..=200)
-            .map(|i| rescale_into_range(i as f32 / 200.0, &BOUNDS, &toggles))
+            .map(|i| rescale_into_range(i as f32 / 200.0, &NoteRanges::new(&BOUNDS, &toggles)))
             .collect();
         for w in notes.windows(2) {
             assert!(w[1] >= w[0], "expected a monotonic rise, got {w:?}");
@@ -3685,19 +3778,87 @@ mod tests {
         // double-counted, the sweep stays continuous
         let bounds = [(21, 60), (48, 71), (72, 108)];
         let toggles = [true, true, false];
-        assert_eq!(rescale_into_range(0.0, &bounds, &toggles), 21);
-        assert_eq!(rescale_into_range(1.0, &bounds, &toggles), 71);
-        assert_eq!(rescale_into_range(0.5, &bounds, &toggles), 46);
+        assert_eq!(
+            rescale_into_range(0.0, &NoteRanges::new(&bounds, &toggles)),
+            21
+        );
+        assert_eq!(
+            rescale_into_range(1.0, &NoteRanges::new(&bounds, &toggles)),
+            71
+        );
+        assert_eq!(
+            rescale_into_range(0.5, &NoteRanges::new(&bounds, &toggles)),
+            46
+        );
     }
 
     #[test]
     fn clamps_out_of_bounds_values() {
         let toggles = [true, false, false];
-        assert_eq!(rescale_into_range(-1.0, &BOUNDS, &toggles), 21);
-        assert_eq!(rescale_into_range(2.0, &BOUNDS, &toggles), 47);
+        assert_eq!(
+            rescale_into_range(-1.0, &NoteRanges::new(&BOUNDS, &toggles)),
+            21
+        );
+        assert_eq!(
+            rescale_into_range(2.0, &NoteRanges::new(&BOUNDS, &toggles)),
+            47
+        );
     }
 
     /// A synth configured for a scale (used by the quantization tests).
+    /// Every pitch the scale allows within the merged ranges, ascending — the
+    /// brute-force reference the allocation-free `snap_to_scale` must agree
+    /// with. Empty when the ranges are too narrow to hold a degree.
+    fn allowed_pitches(synth: &Synth, bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Vec<u8> {
+        let intervals = &synth.config.scale.notes;
+        let ranges = NoteRanges::new(bounds, toggles);
+        const FULL: [(u8, u8); 1] = [(0, 127)];
+        let scan: &[(u8, u8)] = if ranges.is_empty() {
+            &FULL
+        } else {
+            ranges.get()
+        };
+        let mut out = Vec::new();
+        for &(lo, hi) in scan {
+            for note in lo..=hi {
+                let rel = (note as i16 - synth.config.scale_root as i16).rem_euclid(12) as u8;
+                if intervals.contains(&rel) {
+                    out.push(note);
+                }
+            }
+        }
+        out
+    }
+
+    /// Snaps a note to the nearest pitch of an allowed set: the reference
+    /// implementation of `snap_to_scale` (ties to the lower pitch, an empty
+    /// set leaves the note alone).
+    fn snap_to_allowed(note: u8, allowed: &[u8]) -> u8 {
+        match allowed.binary_search(&note) {
+            Ok(_) => note,
+            Err(idx) => {
+                let lower = if idx > 0 {
+                    Some(allowed[idx - 1])
+                } else {
+                    None
+                };
+                let upper = allowed.get(idx).copied();
+                match (lower, upper) {
+                    (Some(lo), Some(hi)) => {
+                        if note - lo <= hi - note {
+                            lo
+                        } else {
+                            hi
+                        }
+                    }
+                    (Some(lo), None) => lo,
+                    (None, Some(hi)) => hi,
+                    (None, None) => note,
+                }
+            }
+        }
+    }
+
     fn scaled_synth(scale: Scale, root: u8) -> Synth {
         let mut synth = Synth::new(1);
         synth.config.scale = scale.sanitized();
@@ -3725,6 +3886,58 @@ mod tests {
         // nearest allowed pitch
         assert_eq!(snap_to_allowed(0, &allowed), 0);
         assert_eq!(snap_to_allowed(127, &allowed), 127);
+    }
+
+    /// The allocation-free snap must land on the very same pitch as the
+    /// brute-force allowed set, for every note, scale, tonic and range
+    /// combination — the refactor that removed the per-pixel allocations must
+    /// not move a single note.
+    #[test]
+    fn the_fast_snap_agrees_with_the_allowed_set_on_every_note() {
+        let bound_sets = [
+            BOUNDS,
+            [(21, 47), (61, 61), (72, 108)],
+            [(0, 127), (0, 127), (0, 127)],
+            [(108, 21), (0, 0), (0, 0)], // inverted: sanitized on load
+        ];
+        let toggle_sets = [
+            [false; 3],
+            [true, false, false],
+            [false, true, false],
+            [false, false, true],
+            [true, true, false],
+            [true, true, true],
+        ];
+        let mut checked = 0;
+        for scale_id in [
+            "chromatic",
+            "major",
+            "naturalMinor",
+            "minorPentatonic",
+            "wholeTone",
+            "locrian",
+        ] {
+            for root in [0u8, 2, 7, 9, 11] {
+                let synth = scaled_synth(builtin(scale_id), root);
+                for bounds in &bound_sets {
+                    for toggles in &toggle_sets {
+                        let allowed = allowed_pitches(&synth, bounds, toggles);
+                        let ranges = NoteRanges::new(bounds, toggles);
+                        for note in 0..=127u8 {
+                            assert_eq!(
+                                snap_to_scale(&synth, note, &ranges),
+                                snap_to_allowed(note, &allowed),
+                                "{scale_id} root {root} bounds {bounds:?} \
+                                 toggles {toggles:?} note {note}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // 6 scales × 5 tonics × 4 range sets × 6 toggle sets × 128 notes
+        assert!(checked > 90_000, "only {checked} combinations checked");
     }
 
     #[test]
@@ -3784,7 +3997,7 @@ mod tests {
             let normalized = i as f32 / 100.0;
             assert_eq!(
                 effective_note_for(&synth, normalized, &BOUNDS, &toggles),
-                rescale_into_range(normalized, &BOUNDS, &toggles),
+                rescale_into_range(normalized, &NoteRanges::new(&BOUNDS, &toggles)),
             );
         }
     }
@@ -3792,7 +4005,8 @@ mod tests {
     #[test]
     fn hue_sectors_start_on_the_tonic_and_follow_the_scale() {
         let synth = scaled_synth(builtin("major"), 0);
-        let sectors = hue_sectors(&synth.config.scale, synth.config.scale_root);
+        let sectors = HueSectors::new(&synth.config.scale, synth.config.scale_root);
+        let sectors = sectors.as_slice();
         assert_eq!(sectors.len(), 7);
         let classes: Vec<u8> = sectors.iter().map(|s| s.pitch_class).collect();
         assert_eq!(classes, vec![0, 2, 4, 5, 7, 9, 11]);
@@ -3803,7 +4017,7 @@ mod tests {
         // Every sector's centre plays its own degree.
         let mut synth = scaled_synth(builtin("major"), 0);
         synth.config.note_mapping = NoteMapping::SectorsAscending;
-        for sector in &sectors {
+        for sector in sectors {
             let hue = ((sector.start + sector.end) / 2.0) as f32;
             let note = mono_note_for(&synth, hue, &BOUNDS, &[false; 3]);
             assert_eq!(note % 12, sector.pitch_class, "sector centre {hue}°");
@@ -3811,10 +4025,8 @@ mod tests {
 
         // A non-C tonic moves sector 0 to that pitch class.
         let synth = scaled_synth(builtin("major"), 9);
-        let classes: Vec<u8> = hue_sectors(&synth.config.scale, synth.config.scale_root)
-            .iter()
-            .map(|s| s.pitch_class)
-            .collect();
+        let sectors = HueSectors::new(&synth.config.scale, synth.config.scale_root);
+        let classes: Vec<u8> = sectors.as_slice().iter().map(|s| s.pitch_class).collect();
         assert_eq!(classes, vec![9, 11, 1, 2, 4, 6, 8]);
     }
 
