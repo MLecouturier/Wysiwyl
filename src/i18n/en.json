@@ -94,7 +94,8 @@
     "launchQuantize": "Launch quantization: a started synth waits for the next beat or bar before its first note; the immediate mode starts without waiting.",
     "launchOff": "Start immediately (no quantization)",
     "launchBeat": "Start on the next beat",
-    "launchBar": "Start on the next bar"
+    "launchBar": "Start on the next bar",
+    "empty": "No synthesizer yet — add one with the + button."
   },
   "scenes": {
     "title": "Scenes",

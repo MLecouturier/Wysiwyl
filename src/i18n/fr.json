@@ -94,7 +94,8 @@
     "launchQuantize": "Quantification du lancement : un synthé démarré attend le prochain temps ou la prochaine mesure avant sa première note ; le mode immédiat démarre sans attendre.",
     "launchOff": "Démarrer immédiatement (sans quantification)",
     "launchBeat": "Démarrer au prochain temps",
-    "launchBar": "Démarrer à la prochaine mesure"
+    "launchBar": "Démarrer à la prochaine mesure",
+    "empty": "Aucun synthétiseur pour l'instant — ajoutez-en un avec le bouton +."
   },
   "scenes": {
     "title": "Scènes",
