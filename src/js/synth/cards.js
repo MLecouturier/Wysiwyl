@@ -1987,6 +1987,9 @@ export async function onSynthRemoveClick(id, el) {
     }
 
     if (isZonePickingId(id)) cancelZonePicking();
+    // The hover-note mode is per synth too: left armed, it would keep reading
+    // the note of a detached card and leave the overlay interactive.
+    if (gridNoteState.id === id) cancelGridNoteInfo();
 
     eraseSynthCursor(id);
     // The dropped display number only cleans the map: the number itself

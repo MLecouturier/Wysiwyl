@@ -38,7 +38,7 @@ import {
 } from './synth/selection.js';
 import { createCursorLead } from './synth/cursor-lead.js';
 import {
-    zoneState, cancelZonePicking, zoneDragRect,
+    zoneState, zoneDragRect,
     cellFromClientPoint, imagePointFromClient, drawZonePreview, scheduleLassoPreview,
     wandAddPixels, wandRemovePixels, wandToggleMutePixels, wandRemoveMutePixels,
     lassoAddPixels, lassoRemovePixels, lassoToggleMutePixels, lassoRemoveMutePixels,
@@ -786,7 +786,9 @@ function teardownSynthUi() {
     clearActiveSynth();
     resetScenes();
     placeholder.classList.remove('hidden');
-    cancelZonePicking();
+    // Every card is gone: no tool, pending removal or hover preview may
+    // survive the rebuild.
+    cancelTransientTools();
     syncPlayAllButton();
     updateImageControlsLockState();
     redrawAllHighlights(); // erase the zones of the removed synths
