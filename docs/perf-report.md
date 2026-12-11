@@ -260,7 +260,42 @@ nobody can see. **~80 % of a core was burnt while the app was hidden** (measured
 before; the same 30 fps re-render still runs today when an image LFO is on, it
 is just 10× cheaper). This is candidate #5 in §5, not addressed yet.
 
-### 4.6 Idle behaviour is sane (measured)
+### 4.7 The per-tick WebView cost is not where this report first assumed (measured, closed)
+
+Candidate #3 ("cut the per-tick WebView work") was measured with **ablations**:
+one profiling build per hypothesis, the same session state (8 synths, no
+projection, no image LFO), a 40 s `top` window each time.
+
+| Build | WebContent | GPU | WebView total |
+|---|---|---|---|
+| baseline | 10.6 % | 7.5 % | 18.1 pts |
+| beat ring: `filter: brightness()` → colours computed at build time, and no forced reflow (`getBoundingClientRect`) | 10.3 % | 7.4 % | 17.7 pts |
+| + beat-fade animation disabled altogether | 11.0 % | 9.7 % | 20.7 pts |
+| pixel-info `innerHTML` no longer written per tick | 10.3 % | 8.6 % | 18.9 pts |
+| cursor-lead / metronome-lead: the rAF loop replaced by a timer + a 100 ms frame guard | 10.5 % | 8.2 % | 18.7 pts |
+
+All four are within noise of the baseline (the spread of repeated measurements
+is ~±2 points): **none of them is the cost**. They were reverted rather than
+kept, since an unmeasurable micro-optimization does not belong in the diff.
+
+What the same runs establish about the real cost:
+
+| State | main WebContent | GPU |
+|---|---|---|
+| 8 synths playing, 120 BPM (32 events/s) | 10.3 % | 7.4 % |
+| 8 synths playing, 20 BPM (5 events/s, 6× fewer) | 9.4 % | 8.4 % |
+| 8 synths paused | 2.1 % | 1.1 % |
+| 8 synths playing, window shrunk to ~1/4 (1/16 the area) | 9.7 % | 7.9 % |
+
+So ~16 points appear when playback starts and are **independent of the event
+rate** (the marginal cost of an event is ~0.3 ms), of the composited area, and
+of every DOM/CSS/animation candidate above. The remaining explanation is
+something WebKit does per frame or per commit as soon as the page carries
+damage a few times per second — and it cannot be attributed by ablation. It
+needs a JS-level profile (a build with the `devtools` feature and the Inspector,
+or an instrumented probe reporting counters through a command), which is the
+next step if this cost is worth chasing.
+
 
 - S1: 1.0 % backend, 10 idle wakeups/s (of which 0.5/s is the MIDI hot-plug
   watcher, `midi.rs:606-652`; the rest is the AppKit/CoreMIDI run loops).
@@ -276,7 +311,7 @@ Ranking criterion: measured gain × confidence ÷ (risk × effort).
 |---|---|---|---|---|---|
 | 1 | Stop re-rendering the grid when nothing visible changed, and cache the expensive prefix of the chain | **−121 pts on S5** (measured, §3bis) | low-medium | L | **done** (§10) |
 | 2 | Stop PNG-encoding/decoding 30×/s for the mirror | **−56 pts on the projection** (measured, mirror WC 60.1 → 4.3 %) | low | M | **done** (§10) |
-| 3 | Cut the per-tick WebView work (innerHTML, permanent 60 Hz beat animation, full-size cursor canvas) | up to **+17 pts** (measured WebContent+GPU 20 % at rest of playback) | low | M | approved, not started |
+| 3 | Cut the per-tick WebView work (innerHTML, permanent 60 Hz beat animation, full-size cursor canvas) | **0**: all three measured by ablation (§4.7) | low | M | **measured negative, closed** |
 | 4 | Batch a wake's UI events into one IPC call instead of one `evaluateJavaScript` each | **+2-4 pts** backend (estimated) | medium | M | dropped |
 | 5 | Pause modulation/rendering when both windows are hidden (Tauri window events, not `visibilitychange`) | **up to +80 pts while hidden** (measured S6) | low | S | dropped |
 | 6 | Master clock mode: one wait instead of two, and only broadcast when something listens | **+2 pts** backend, halves the wakeups (estimated) | medium (DAW sync) | M | dropped |
@@ -559,10 +594,11 @@ launched and was not modified (no migration was triggered).
 
 1. ~~**#1 + #2** (one PR): the measured points of the image pipeline and the
    mirror.~~ **Done — see §10.**
-2. **#3** (frontend, next): per-tick DOM/canvas/beat-ring work. The 17 points of
-   the WebView should be re-measured with a **devtools-enabled profiling build**
-   so the JS cost can finally be attributed rather than inferred, and so the
-   before/after is provable.
+2. ~~**#3** (frontend): per-tick DOM/canvas/beat-ring work.~~ **Measured
+   negative — see §4.7.** The ~16 points the WebView spends during playback are
+   real but independent of the event rate, the composited area and every
+   candidate above; attributing them needs a JS-level profile (devtools build),
+   not ablations.
 3. #4-#8: dropped by the maintainer.
 
 For every step: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
