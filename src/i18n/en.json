@@ -225,7 +225,7 @@
     "unmute": "Unmute this synth (restores its previous volume)",
     "volumeSharedChannel": "Volume — shared MIDI channel: the last value sent wins",
     "channel": "MIDI channel",
-    "channelSharedChannel": "Shared channel: CC 7 targets the channel, last value wins",
+    "channelSharedChannel": "Shared channel: CC 7 targets the channel, last value wins; a pitch played by both synths is released by the first Note Off",
     "toggleHighlight": "Show/hide the zone highlight",
     "toggleSort": "Read the pixels by their position in the image",
     "channelOption": "CH {number}",

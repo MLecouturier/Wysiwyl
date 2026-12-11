@@ -630,6 +630,12 @@ pub fn synth_playback_state(id: u32, state: State<SynthState>) -> SynthPlaybackS
 /// Sets the synth's MIDI channel (0-15). The notes sounding on the old
 /// channel are released first: once the channel changed, nothing would
 /// ever turn them off.
+///
+/// A channel may be shared with another synth of the same output port (the
+/// card then flags it): the app has no way to arbitrate a note between two
+/// instruments, so a pitch played by both is a single note on the device, and
+/// the first Note Off of either synth releases it. Channels are picked to be
+/// unique at creation, so this only happens on purpose.
 #[tauri::command]
 pub fn set_synth_channel(
     id: u32,

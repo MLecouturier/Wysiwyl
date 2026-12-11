@@ -225,7 +225,7 @@
     "unmute": "Rétablir ce synthé (restaure son volume précédent)",
     "volumeSharedChannel": "Volume — canal MIDI partagé : la dernière valeur l'emporte",
     "channel": "Canal MIDI",
-    "channelSharedChannel": "Canal partagé : le CC 7 vise le canal, la dernière valeur l'emporte",
+    "channelSharedChannel": "Canal partagé : le CC 7 vise le canal, la dernière valeur l'emporte ; une hauteur jouée par les deux synthés est relâchée au premier Note Off",
     "toggleHighlight": "Afficher/masquer le surlignage des zones",
     "toggleSort": "Lire les pixels selon leur position dans l'image",
     "channelOption": "CH {number}",

@@ -222,6 +222,10 @@ impl MidiState {
         }
         if let Some(out) = connections.get_mut(&port_index) {
             if !f(&mut out.conn) {
+                // The instrument may still be alive (a transient error): silence
+                // it before letting the connection go, so a note the app started
+                // cannot be left ringing on a port it can no longer reach.
+                silence_all_channels(&mut out.conn);
                 eprintln!("MIDI send failed on port {port_index}: connection dropped");
                 connections.remove(&port_index);
             }
@@ -250,6 +254,9 @@ impl MidiState {
             }
             let valid = current.get(index) == Some(&out.port_id);
             if !valid {
+                // The index now designates another device (or none): the handle
+                // still talks to the old one, so silence it before dropping it.
+                silence_all_channels(&mut out.conn);
                 println!("MIDI output port {index} changed or disappeared: connection dropped");
             }
             valid
@@ -261,11 +268,7 @@ impl MidiState {
     /// channels of an output port: silences every note, including those the
     /// app lost track of.
     pub fn all_notes_off(&self, port_index: usize) {
-        self.with_connection(port_index, |conn| {
-            (0..16u8).all(|ch| {
-                conn.send(&[0xB0 | ch, 120, 0]).is_ok() && conn.send(&[0xB0 | ch, 123, 0]).is_ok()
-            })
-        });
+        self.with_connection(port_index, silence_all_channels);
     }
 
     /// Sends a Note On message on the given output port (0x90 | channel).
@@ -360,6 +363,20 @@ pub fn auto_connect(state: &MidiState) {
     #[cfg(unix)]
     state.with_connection(VIRTUAL_PORT_INDEX, |_| true);
     state.with_connection(0, |_| true);
+}
+
+/// Sends All Sound Off (CC 120) then All Notes Off (CC 123) on the 16 channels
+/// of one connection, returning whether every send succeeded. Used by the kill
+/// switch, and — best effort — right before a connection is dropped: an
+/// instrument that is still reachable must not keep the notes the app started
+/// ringing on it (a device that is really gone simply ignores them).
+pub fn silence_all_channels(conn: &mut MidiOutputConnection) -> bool {
+    let mut ok = true;
+    for channel in 0..16u8 {
+        ok &= conn.send(&[0xB0 | channel, 120, 0]).is_ok();
+        ok &= conn.send(&[0xB0 | channel, 123, 0]).is_ok();
+    }
+    ok
 }
 
 /// Sends a Note On message (0x90 | channel, note, velocity).

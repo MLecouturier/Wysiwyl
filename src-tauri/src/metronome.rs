@@ -2411,6 +2411,11 @@ pub struct MetronomeState {
     /// True while a metronome thread should be running. The thread owning
     /// the current `generation` resets it when it exits.
     pub running: Arc<AtomicBool>,
+    /// Handle of the last spawned thread, with its generation: `stop_metronome`
+    /// takes it to wait for the thread it just stopped, so a stop completes
+    /// before the command returns and an immediate restart cannot overlap the
+    /// outgoing thread's last wake.
+    handle: Mutex<Option<(u64, thread::JoinHandle<()>)>>,
     /// Incremented by every start and every stop: a thread keeps looping
     /// only while the generation it was spawned with is still current, so
     /// a stop immediately followed by a start can never leave two threads
@@ -2438,6 +2443,7 @@ impl Default for MetronomeState {
     fn default() -> Self {
         Self {
             running: Arc::new(AtomicBool::new(false)),
+            handle: Mutex::new(None),
             generation: Arc::new(AtomicU64::new(0)),
             bpm: Arc::new(AtomicU32::new(120)),
             clock: ClockState::default(),
@@ -2496,10 +2502,33 @@ impl MetronomeState {
         Some(self.generation.fetch_add(1, Ordering::AcqRel) + 1)
     }
 
-    /// Requests the running thread to stop (it exits at its next wake).
+    /// Requests the running thread to stop (it exits at its next wake, or
+    /// right after the wake it is running).
     fn request_stop(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.running.store(false, Ordering::Release);
+    }
+
+    /// Waits for the thread stopped by `request_stop` to be gone. Bounded by the
+    /// wake in progress: the loop checks the generation right before waiting.
+    ///
+    /// Only a thread whose generation is stale is joined: if a start sneaked in
+    /// between the stop request and here (it owns the engine again), its thread
+    /// is not stopping and joining it would block forever. The check and the
+    /// take happen under the same lock as the start, so the two cannot
+    /// interleave.
+    fn join_thread(&self) {
+        let mut slot = self.handle.lock_safe();
+        let stale = slot
+            .as_ref()
+            .is_some_and(|(generation, _)| *generation != self.generation.load(Ordering::Acquire));
+        if !stale {
+            return;
+        }
+        if let Some((_, handle)) = slot.take() {
+            drop(slot);
+            let _ = handle.join();
+        }
     }
 }
 
@@ -2543,6 +2572,17 @@ fn stop_engine(app: &AppHandle) -> Vec<u32> {
         let _ = app.emit("synth-stopped", SynthStopped { id });
     }
     stopped
+}
+
+/// Ids of the synths to step this wake, ascending: the send order of a wake is
+/// then reproducible instead of following the map's arbitrary order (two synths
+/// sharing a port and a channel must behave the same from one run to the next,
+/// and a renumbering rebuilds the map). `order` is reused, so a wake does not
+/// allocate.
+fn step_order(synths: &HashMap<u32, Synth>, order: &mut Vec<u32>) {
+    order.clear();
+    order.extend(synths.keys().copied());
+    order.sort_unstable();
 }
 
 /// Clears `running` when the metronome thread exits — normally or by a
@@ -2987,9 +3027,10 @@ pub fn start_metronome(app: AppHandle, state: tauri::State<MetronomeState>) {
             transport.expected_exit = true;
             drop(transport);
         });
-    if spawned.is_err() {
+    match spawned {
+        Ok(handle) => *state.handle.lock_safe() = Some((my_generation, handle)),
         // No thread: release the claim so a later start can retry
-        state.running.store(false, Ordering::Release);
+        Err(_) => state.running.store(false, Ordering::Release),
     }
 }
 
@@ -3024,6 +3065,8 @@ fn run_metronome(
     // Outbound work of the current wake, reused across wakes (see WakeOutput):
     // cleared at the top of each iteration, flushed once the locks are released.
     let mut out = WakeOutput::default();
+    // Reused buffer of the wake's stepping order (see `step_order`).
+    let mut waking_ids: Vec<u32> = Vec::new();
     let alive = || generation.load(Ordering::Acquire) == my_generation;
 
     while alive() {
@@ -3147,7 +3190,11 @@ fn run_metronome(
             match processed.as_ref() {
                 Some(image) => {
                     let mut synths = synth_state.synths.lock_safe();
-                    for synth in synths.values_mut() {
+                    step_order(&synths, &mut waking_ids);
+                    for id in &waking_ids {
+                        let Some(synth) = synths.get_mut(id) else {
+                            continue;
+                        };
                         // Armed synths (start_pending) are ticked too, so the
                         // launch gate is evaluated on every wake.
                         if synth.playback.playing || synth.playback.start_pending {
@@ -3198,6 +3245,13 @@ fn run_metronome(
                     ..Default::default()
                 },
             );
+        }
+
+        // A stop requested while the body ran: leave now rather than sleeping a
+        // whole wake, so the thread is gone as soon as possible (a stop
+        // followed by a start must not leave two threads sharing the grid).
+        if !alive() {
+            break;
         }
 
         // --- Timing source: master broadcast, external MIDI clock, or
@@ -3402,6 +3456,8 @@ pub fn stop_metronome(app: AppHandle, state: tauri::State<MetronomeState>) {
     // thread exits at its next wake and would no longer release anything.
     stop_engine(&app);
     state.request_stop();
+    // Wait for it: the command returns once nothing is left driving the grid.
+    state.join_thread();
 }
 
 #[tauri::command]
@@ -5295,6 +5351,52 @@ mod tests {
         assert_eq!(state.generation.load(Ordering::Acquire), second);
     }
 
+    /// The stepping order must follow the ids, not the map's arbitrary order:
+    /// a wake then sends its notes in the same order on every run, whatever the
+    /// insertion order was (a renumbering rebuilds the map).
+    #[test]
+    fn synths_are_stepped_in_id_order() {
+        let mut synths: HashMap<u32, Synth> = HashMap::new();
+        for id in [5u32, 2, 9, 1, 7] {
+            synths.insert(id, Synth::new(id));
+        }
+        let mut order: Vec<u32> = Vec::new();
+        // Extra capacity from a previous wake must not leak into the result
+        order.extend([42u32, 43]);
+        step_order(&synths, &mut order);
+        assert_eq!(order, vec![1, 2, 5, 7, 9]);
+        // Every id still resolves after the sort (the map is untouched)
+        assert!(order.iter().all(|id| synths.contains_key(id)));
+    }
+
+    /// A stop completes before the command returns: the thread handle is joined,
+    /// so an immediate restart cannot overlap the outgoing thread's last wake.
+    #[test]
+    fn stopping_joins_the_running_thread() {
+        let state = MetronomeState::default();
+        let running = state.running.clone();
+        // A stand-in for the metronome thread: it only waits for the stop.
+        let handle = std::thread::spawn({
+            let running = running.clone();
+            move || {
+                while running.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        });
+        *state.handle.lock_safe() = Some((0, handle));
+        let generation = state.claim_start().expect("the engine is claimable");
+        assert_eq!(state.generation.load(Ordering::Acquire), generation);
+
+        state.request_stop();
+        assert!(state.generation.load(Ordering::Acquire) > generation);
+        state.join_thread();
+
+        // Join returned: the thread is gone and the handle consumed
+        assert!(state.handle.lock_safe().is_none());
+        assert!(!state.running.load(Ordering::Acquire));
+    }
+
     #[test]
     fn running_is_cleared_when_the_thread_exits_even_by_a_panic() {
         let state = MetronomeState::default();
@@ -5326,6 +5428,29 @@ mod tests {
             mine: old,
         });
         assert!(state.running.load(Ordering::Acquire));
+    }
+
+    /// A thread whose generation is still current owns the engine: the stop
+    /// path must never wait for it (a start that sneaked in between the stop
+    /// request and the join would otherwise block the command forever).
+    #[test]
+    fn a_live_thread_is_never_joined() {
+        let state = MetronomeState::default();
+        let generation = state.claim_start().expect("the engine is claimable");
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        // Stand-in that never exits on its own: joining it would block
+        let handle = std::thread::spawn(move || {
+            let _ = rx.recv();
+        });
+        *state.handle.lock_safe() = Some((generation, handle));
+
+        state.join_thread();
+
+        assert!(
+            state.handle.lock_safe().is_some(),
+            "the live thread must be left alone"
+        );
+        drop(tx); // let the stand-in finish
     }
 
     // --- Wake output (locks vs. ports and webview) ---
