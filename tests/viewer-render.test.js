@@ -1,4 +1,5 @@
-// Unit tests for the shared viewer rendering helpers (src/js/viewer-render.js).
+// Unit tests for the shared viewer rendering helpers
+// (src/js/core/geometry.js).
 // Only the pure helpers are exercised here: computeLayout and
 // cellSetFromZones need no canvas, the drawing functions do and are out
 // of scope for the node test runner.

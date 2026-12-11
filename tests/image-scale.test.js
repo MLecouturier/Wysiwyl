@@ -1,4 +1,5 @@
-// Unit tests for the image control slider mappings (src/js/image-scale.js).
+// Unit tests for the image control slider mappings and the manual column
+// entry (src/js/core/utils.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

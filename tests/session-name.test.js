@@ -1,4 +1,4 @@
-// Unit tests for the session file naming (src/js/session-name.js).
+// Unit tests for the session file naming (src/js/session/session.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

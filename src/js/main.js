@@ -352,7 +352,7 @@ function updateImageControlsLockState() {
 }
 
 // ---------- Chrono ----------
-// Elapsed-play timer (see chrono.js): bound to its display and reset
+// Elapsed-play timer (see core/timing.js): bound to its display and reset
 // button, probing the play state through anySynthPlaying.
 const chrono = createChrono({
     display: document.querySelector('#chrono .timer'),
@@ -666,8 +666,8 @@ new ResizeObserver(() => {
 }).observe(pixelOverlay);
 
 // ---------- State ----------
-// The loaded image and the current grid dimensions live in
-// state/viewer-state.js (imported `viewer`).
+// The loaded image and the current grid dimensions live in core/state.js
+// (imported `viewer`).
 
 // Current column count, derived from the grid slider and the original width
 
@@ -698,7 +698,7 @@ function syncSaveSessionButton() {
 }
 
 // Session lifecycle state (path/name, dirty flag, title, unsaved modal,
-// close confirmation): see session-state.js.
+// close confirmation): see session/session.js.
 const sessionState = createSessionState({
     getMetronomeInput: () => metronome.getInput(),
     isProjectionOpen: () => mirror.isOpen(),
@@ -1023,7 +1023,7 @@ registerShortcut({
 
 // ---------- Projection mirror window ----------
 // Performance mode: a display-only Tauri window that mirrors the image
-// area on a second screen/projector (see mirror-window.js). The main
+// area on a second screen/projector (see mirror/window.js). The main
 // window stays fully interactive and pushes its viewer state to the
 // mirror through the same single points that repaint the main viewer.
 const mirror = createMirror({
@@ -1202,7 +1202,7 @@ initScenes({
 
 // Mouse-wheel / trackpad stepper for hovered numeric inputs (BPM,
 // sliders, synth volume), plus the notch classifier it shares with the
-// synth volume wheel: see input-stepper.js.
+// synth volume wheel: see audio/stepper.js.
 installInputStepper();
 
 // ---------- Time signature (global accent frame) ----------

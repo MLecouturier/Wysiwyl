@@ -1,4 +1,4 @@
-// Unit tests for the MIDI note naming helpers (src/js/midi-note.js).
+// Unit tests for the MIDI note naming helpers (src/js/core/utils.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

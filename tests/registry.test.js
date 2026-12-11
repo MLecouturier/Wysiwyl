@@ -1,5 +1,5 @@
 // Unit tests for the centralized frontend state registries
-// (src/js/state/synth-registry.js and src/js/state/viewer-state.js).
+// (src/js/core/state.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,4 +1,4 @@
-// Unit tests for the frontend zone model (src/js/zones.js), the twin of
+// Unit tests for the frontend zone model (src/js/core/geometry.js), the twin of
 // the Rust `zone` module. Pure logic, no DOM and no Tauri globals: run
 // with `npm test` (node --test, no bundler needed).
 

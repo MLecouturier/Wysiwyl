@@ -1,4 +1,4 @@
-// Unit tests for the RGB color helpers (src/js/color.js).
+// Unit tests for the RGB color helpers (src/js/core/utils.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

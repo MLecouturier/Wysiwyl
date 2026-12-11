@@ -1,5 +1,5 @@
 // Unit tests for the wheel notch-vs-trackpad classifier
-// (src/js/input-stepper.js). The DOM-installed stepper is not exercised
+// (src/js/audio/stepper.js). The DOM-installed stepper is not exercised
 // here; the classifier and the threshold accessors are.
 
 import { test } from 'node:test';

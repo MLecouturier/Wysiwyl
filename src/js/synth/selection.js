@@ -11,7 +11,7 @@ import { registerEscape } from '../core/shortcuts.js';
 // Synth zone editing and persistence: adding/removing selection
 // rectangles, the manual silences (rests), and the commands that push
 // the resulting zones to the backend. The zones are exact connected
-// components (see zones.js); these helpers only compose and send them.
+// components (see core/geometry.js); these helpers only compose and send them.
 
 // Deferred so importing this module does not touch the Tauri globals.
 const invoke = (...args) => window.__TAURI__.core.invoke(...args);

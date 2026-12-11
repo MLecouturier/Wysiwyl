@@ -1,4 +1,4 @@
-// Unit tests for the elapsed-play timer (src/js/chrono.js). Only the pure
+// Unit tests for the elapsed-play timer (src/js/core/timing.js). Only the pure
 // formatter is testable without a DOM; createChrono is exercised through
 // a minimal fake display and an injected clock.
 

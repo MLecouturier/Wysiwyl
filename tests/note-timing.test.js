@@ -1,4 +1,4 @@
-// Unit tests for the note-length timing helpers (src/js/note-timing.js).
+// Unit tests for the note-length timing helpers (src/js/core/timing.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

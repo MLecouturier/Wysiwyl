@@ -1,5 +1,4 @@
-// Unit tests for the frontend state foundations
-// (src/js/state/store.js and src/js/state/events.js).
+// Unit tests for the frontend state foundations (src/js/core/state.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

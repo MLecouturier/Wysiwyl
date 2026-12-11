@@ -766,7 +766,7 @@ let zonesDisplayMode = ZONES_DISPLAY_MODES.includes(storedZonesDisplayMode)
     : 'beats';
 
 // Total duration, in metronome beats, of the pixels a synth will travel
-// over (see note-timing.js for the computation). The enabled lengths are
+// over (see core/timing.js for the computation). The enabled lengths are
 // ordered like the backend: darkest band gets the shortest (the longest
 // when reversed).
 function synthZonesTotalBeats(id, el) {

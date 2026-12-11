@@ -1,4 +1,4 @@
-// Unit tests for the raw IPC image decoder (src/js/ipc.js).
+// Unit tests for the raw IPC image decoder (src/js/core/utils.js).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
