@@ -347,7 +347,6 @@
     "config.showShortcuts": "Liste tous les raccourcis clavier et gestes souris de l'application.",
     "chrono.reset": "Remet le chrono à zéro.",
     "session.save": "Enregistre toute la session : l'image, les réglages et chaque synthé avec ses zones et paramètres.",
-    "session.load": "Recharge une session précédemment enregistrée.",
     "synthList.add": "Ajoute un synthétiseur ; chacun possède ses zones et joue en parallèle des autres.",
     "synthList.playAllStart": "Démarre les synthés inactifs ; quand tous jouent, les arrête tous. Couleur : vert = aucun, orange = certains, rouge = tous.",
     "synthList.panic": "Coupe toutes les notes MIDI en cours (pour un instrument externe bloqué).",

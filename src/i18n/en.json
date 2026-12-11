@@ -347,7 +347,6 @@
     "config.showShortcuts": "Lists every keyboard shortcut and mouse gesture of the app.",
     "chrono.reset": "Resets the timer to zero.",
     "session.save": "Saves the whole session: image, adjustments and every synth with its zones and settings.",
-    "session.load": "Reloads a previously saved session.",
     "synthList.add": "Adds a synthesizer; each owns its zones and plays in parallel with the others.",
     "synthList.playAllStart": "Starts every idle synth; when all play, stops them all. Color: green = none, orange = some, red = all.",
     "synthList.panic": "Cuts all sounding MIDI notes (for a stuck external instrument).",
