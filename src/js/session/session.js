@@ -23,7 +23,7 @@ import { openModal, closeModal } from '../core/modal.js';
 // only hold a live preview: the session image changes when their Apply
 // button is clicked (targeted marks in main.js).
 const SAVED_CONTROL_CONTAINERS = '#controls, .synth-block';
-const NON_SAVED_CONTAINERS = '#transform-panel, #crop-bar, #metronome, #language-switcher, .magic-wand-tolerance';
+const NON_SAVED_CONTAINERS = '#transform-panel, #crop-bar, #metronome, #language-switcher';
 
 // Saved-state buttons inside the synth cards emit clicks, not input/change
 // events. The transport and other non-saved actions are excluded; the

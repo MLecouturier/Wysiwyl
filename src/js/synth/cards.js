@@ -74,6 +74,29 @@ document.addEventListener('click', (e) => {
     });
 });
 
+// Color tolerance of the magic-wand selection tool (1–255): one value shared
+// by every card's field, because it is a property of the tool, not of a synth.
+// It is saved with the session; editing any card's field mirrors the others.
+const WAND_TOLERANCE_DEFAULT = 32;
+let wandTolerance = WAND_TOLERANCE_DEFAULT;
+
+function clampWandTolerance(value) {
+    const n = Math.round(Number(value));
+    return Number.isFinite(n) ? Math.min(255, Math.max(1, n)) : WAND_TOLERANCE_DEFAULT;
+}
+
+export const getWandTolerance = () => wandTolerance;
+
+/// Sets the shared tolerance (clamped) and reflects it on every card's field.
+/// Returns the value actually applied.
+export function setWandTolerance(value) {
+    wandTolerance = clampWandTolerance(value);
+    synthListBody.querySelectorAll('.magic-wand-tolerance').forEach(input => {
+        if (Number(input.value) !== wandTolerance) input.value = String(wandTolerance);
+    });
+    return wandTolerance;
+}
+
 // Accordion state: exactly one synth card is expanded (.active) at a time,
 // the others collapse to a thin title bar. The active synth's id is kept
 // here so it survives tab drags and id renumbering.
@@ -1308,9 +1331,17 @@ export function createSynthElement(id, cfg = null) {
         }
     });
     // Vertical click-and-drag on the wand's tolerance: the value is read
-    // directly when the image is clicked, so the live preview is enough.
-    attachVerticalDrag(el.querySelector('.magic-wand-tolerance'), {
-        min: 1, max: 255, step: 1, defaultValue: 32,
+    // directly when the image is clicked, so the live preview is enough. The
+    // field is the UI of the shared tool setting (see setWandTolerance): a
+    // change here — committed by the drag's release or by blur/Enter — is
+    // mirrored on the other cards and saved with the session.
+    const toleranceInput = el.querySelector('.magic-wand-tolerance');
+    toleranceInput.value = String(wandTolerance);
+    toleranceInput.addEventListener('change', () => {
+        toleranceInput.value = String(setWandTolerance(toleranceInput.value));
+    });
+    attachVerticalDrag(toleranceInput, {
+        min: 1, max: 255, step: 1, defaultValue: WAND_TOLERANCE_DEFAULT,
     });
 
     // Select all: the whole image as a single zone (one run per row,

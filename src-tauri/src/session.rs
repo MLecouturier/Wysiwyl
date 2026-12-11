@@ -81,6 +81,17 @@ pub struct SessionUi {
     /// frontend state predates the feature: no scenes.
     #[serde(default)]
     pub scenes: Vec<SceneEntry>,
+    /// Color tolerance of the magic-wand selection tool (1–255), one value
+    /// shared by every card's input. Frontend-owned tool setting: absent
+    /// when the session predates the field (the UI default is 32).
+    #[serde(default = "default_wand_tolerance")]
+    pub wand_tolerance: u32,
+}
+
+/// Default color tolerance of the magic-wand tool: the value the cards start
+/// with, also used for sessions saved before the setting existed.
+fn default_wand_tolerance() -> u32 {
+    32
 }
 
 /// One image-modulation LFO as saved in a session: on/off state, waveform
@@ -255,6 +266,10 @@ pub struct SessionImageSettings {
     pub lfos: Vec<LfoState>,
     #[serde(default)]
     pub lfo_assignments: Vec<LfoAssignment>,
+    /// Color tolerance of the magic-wand tool (see SessionUi). Absent in
+    /// sessions saved before the setting was persisted.
+    #[serde(default = "default_wand_tolerance")]
+    pub wand_tolerance: u32,
 }
 
 /// A synthesizer as stored in a session file: its identity, display color,
@@ -560,6 +575,7 @@ fn save_session_blocking(
             mirror_effect_synths: ui.mirror_effect_synths,
             lfos: ui.lfos,
             lfo_assignments: ui.lfo_assignments,
+            wand_tolerance: ui.wand_tolerance.clamp(1, 255),
         },
         synths,
         scenes,
@@ -1003,6 +1019,7 @@ mod tests {
                     phase: 60.0,
                 },
             ],
+            wand_tolerance: 48,
         })
         .unwrap();
         let restored: SessionImageSettings = serde_json::from_str(&json).unwrap();
@@ -1024,6 +1041,7 @@ mod tests {
         assert_eq!(restored.lfo_assignments[1].lfo, None);
         assert_eq!(restored.lfo_assignments[1].amount, 25.0);
         assert_eq!(restored.lfo_assignments[1].phase, 60.0);
+        assert_eq!(restored.wand_tolerance, 48);
 
         // An id the registry does not know (yet) parses fine
         let unknown = r#"{

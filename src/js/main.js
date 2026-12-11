@@ -52,6 +52,7 @@ import {
     toggleSynthMute, cancelTransientTools, setActiveSynth, clearActiveSynth,
     refreshAccentGrids, refreshMidiPortSelects, updateHueRuler, resetSynthCursor,
     applyPlayPattern, markPlayPatternStep, clearPlayPatternStep,
+    getWandTolerance, setWandTolerance,
 } from './synth/cards.js';
 import { initSynthMenu } from './synth/menu.js';
 import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
@@ -745,6 +746,9 @@ function buildSessionUi() {
         mirror_effect_options: mirror.getEffectOptions(),
         mirror_effect_synths: Array.from(synthEffectExcluded),
         ...getLfoSession(),
+        // Shared color tolerance of the magic-wand tool (one value for every
+        // card, see synth/cards.js).
+        wand_tolerance: getWandTolerance(),
         synth_colors: Array.from(synthListBody.querySelectorAll('.synth-block')).map(el => ({
             id: Number(el.dataset.synthId),
             color: synthColors.get(Number(el.dataset.synthId)),
@@ -862,6 +866,9 @@ async function applyLoadedSession(session) {
         // Restore the tempo, the launch quantization and the synths
         metronome.setBpm(session.bpm);
         launchQuantize.hydrate(session.launch_quantize ?? 'beat');
+        // Shared wand tolerance: set before the cards are built, so each of
+        // them starts with the session's value.
+        setWandTolerance(session.image_settings.wand_tolerance ?? 32);
         if (session.synths.length > 0) {
             placeholder.classList.add('hidden');
             for (const s of session.synths) {
