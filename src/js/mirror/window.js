@@ -247,9 +247,18 @@ export function createMirror({
         } else {
             // The window is created asynchronously: the `creating` guard at
             // the top prevents a double click from spawning two windows with
-            // the same label.
+            // the same label. A synchronous failure (invalid options, label
+            // already taken, monitor query rejected) must release the guard,
+            // otherwise the button stays dead for the rest of the session.
             creating = true;
-            await openWindow();
+            try {
+                await openWindow();
+            } catch (err) {
+                console.error('Error while opening the mirror window:', err);
+                windowRef = null;
+                creating = false;
+                updateButtonStates();
+            }
         }
     }
 
@@ -626,7 +635,13 @@ export function createMirror({
         pushEffect,
         pushZoom,
         getZonesMode: () => zonesMode,
-        setZonesMode: (mode) => { zonesMode = mode; updateZonesButton(); },
+        // Restored from a session: an unknown mode (a file from another
+        // version, a hand-edited session) falls back to the default instead
+        // of leaking into the pushed payload.
+        setZonesMode: (mode) => {
+            zonesMode = MIRROR_ZONES_MODES.includes(mode) ? mode : 'none';
+            updateZonesButton();
+        },
         getEffect: () => effectId,
         setEffect,
         getEffectOptions: () => effectOptions,
