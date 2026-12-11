@@ -41,6 +41,10 @@
     gap: .5rem;
 }
 
+.placeholder-text {
+    text-align: center;
+}
+
 // Compact pill buttons of the list header: add synth \ play all \ panic.
 // Base look shared by the three; the color variants carry the meaning
 // (play all: green = none playing, orange = some, red = all; panic = red

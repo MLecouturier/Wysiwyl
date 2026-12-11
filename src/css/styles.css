@@ -1151,6 +1151,10 @@ button.toggle-btn.active:hover {
   gap: 0.5rem;
 }
 
+.placeholder-text {
+  text-align: center;
+}
+
 .synth-list-action {
   display: flex;
   align-items: center;
