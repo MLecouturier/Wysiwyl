@@ -13,6 +13,7 @@ use crate::error::{err, AppError};
 use crate::gate::{GateArticulation, GateOff, GateState, NoteMessage};
 use crate::locks::MutexExt;
 use crate::midi;
+use crate::profiling;
 use crate::state::{
     AccentLevel, AccentLevels, ArticulationState, CachedSequence, ImageState, LaunchQuantize,
     MidiState, NoteLength, NoteMapping, Playback, ReadingDirection, RowRun, Scale, Synth,
@@ -385,6 +386,8 @@ impl WakeOutput {
     /// lock still held: see the type documentation.
     fn flush_notes(&mut self, midi: &MidiState) {
         for queued in self.notes.drain(..) {
+            // Profiling-only timing of the send (a no-op otherwise).
+            let sent_at = profiling::stamp();
             match queued.message {
                 NoteMessage::On { note, velocity } => {
                     midi.note_on(queued.port, queued.channel, note, velocity);
@@ -393,6 +396,7 @@ impl WakeOutput {
                     midi.note_off(queued.port, queued.channel, note);
                 }
             }
+            profiling::record_midi_send(sent_at.elapsed());
         }
     }
 
@@ -400,18 +404,23 @@ impl WakeOutput {
     fn flush_events(&mut self, app: &AppHandle) {
         self.events.drain(..).for_each(|event| match event {
             WakeEvent::Tick(payload) => {
+                profiling::record_event("synth-pixel-tick", &payload);
                 let _ = app.emit("synth-pixel-tick", payload);
             }
             WakeEvent::Upcoming(payload) => {
+                profiling::record_event("synth-pixel-upcoming", &payload);
                 let _ = app.emit("synth-pixel-upcoming", payload);
             }
             WakeEvent::PatternStep(payload) => {
+                profiling::record_event("synth-play-pattern-step", &payload);
                 let _ = app.emit("synth-play-pattern-step", payload);
             }
             WakeEvent::Stopped(payload) => {
+                profiling::record_event("synth-stopped", &payload);
                 let _ = app.emit("synth-stopped", payload);
             }
             WakeEvent::State(payload) => {
+                profiling::record_event("synth-state", &payload);
                 let _ = app.emit("synth-state", payload);
             }
         });
@@ -3133,6 +3142,11 @@ fn run_metronome(
 
     while alive() {
         out.clear();
+        // Profiling-only: the instant this wake was due, and the start of its
+        // body (both a no-op in a normal build). With an external MIDI clock
+        // there is no planned instant: the lateness is not measured.
+        profiling::set_wake_deadline(if clock_mode { None } else { Some(pacer.next) });
+        let profile_wake = profiling::stamp();
         // --- Clock mode, read live so UI changes apply ---
         let mode = ClockMode::decode(mode.load(Ordering::Relaxed));
         let master = mode == ClockMode::Master;
@@ -3293,6 +3307,7 @@ fn run_metronome(
         }
         // Locks released: tell the UI.
         out.flush_events(app);
+        profiling::record_body(profile_wake.elapsed());
 
         wake += 1;
 

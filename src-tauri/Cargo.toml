@@ -7,6 +7,12 @@ edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+# Temporary CPU/timing instrumentation for the performance audit
+# (docs/perf-report.md). Off by default: a normal build compiles the
+# counters away entirely (see profiling.rs).
+profiling = []
+
 [lib]
 name = "wysiwyl_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -30,3 +36,12 @@ serde_json = "1"
 jsonc-parser = { version = "0.34", features = ["cst", "serde", "serde_json"] }
 crossbeam-channel = "0.5"
 midir = "0.10"
+
+# Profiling-only build: identical code generation to `release` (inherits it,
+# so debug-assertions and overflow checks stay off) plus the symbol table a
+# sampler needs. Never used by `cargo tauri build`, which reads
+# `[profile.release]` — absent here on purpose (see docs/perf-report.md).
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = "none"

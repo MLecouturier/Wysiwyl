@@ -7,6 +7,7 @@ pub mod locks;
 pub mod metronome;
 pub mod midi;
 pub mod open;
+pub mod profiling;
 pub mod session;
 pub mod state;
 pub mod synth;
@@ -37,6 +38,9 @@ pub fn run() {
             watcher_started: std::sync::atomic::AtomicBool::new(false),
         })
         .setup(|app| {
+            // Profiling-only: a 5 s reporter of the wake / MIDI / event
+            // counters (a no-op in every normal build).
+            profiling::start_reporter();
             let midi_state = app.state::<MidiState>();
             midi::auto_connect(&midi_state);
             midi::start_midi_input_listeners(app.handle(), &midi_state);
