@@ -901,7 +901,7 @@ pub struct SynthConfig {
     pub voice_note_ranges: [[bool; 3]; 3], // same, per R/G/B voice, polyphonic mode
     pub scale: Scale,         // scale the derived notes are snapped to (12 semitones = none)
     pub scale_root: u8,       // scale tonic as a pitch class 0-11 (0 = C)
-    pub quantize: bool, // realign the step grid on the bar (a step forced on every period boundary)
+    pub quantize: bool,       // snap the step rate so a whole number of steps fills the bar
     /// Chance: each step has `chance_probability` % of being played and is
     /// otherwise silenced (a rest, rhythm unchanged). Re-rolled on every
     /// step, so a looping sequence differs from one pass to the next.

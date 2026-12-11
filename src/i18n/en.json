@@ -390,7 +390,7 @@
     "synth.noteLengthTernary": "Ternary division: triplets, 3 in the time of 2 (each length × 2/3).",
     "synth.noteSustain": "Sustained: each note holds its full length. Pizzicato: Note Off right after Note On, the instrument's release shapes the tail.",
     "synth.noteLegato": "Ties consecutive pixels of the same pitch into one held note (only with sustain and note lengths on).",
-    "synth.quantize": "Locks the step grid on the bar: on every period start (the bar rounded up to the ratio's cycle) a step lands exactly on the boundary and the phase restarts there. Fixes the phase of a synth started off-grid; the chosen ratio is preserved.",
+    "synth.quantize": "Snaps the step rate so the bar (rounded up to the ratio's cycle) holds a whole number of steps: a synth launched on a boundary keeps landing on every later one, and the steps never drift against the master. The note lengths are always respected — a note longer than the bar is not cut.",
     "synth.chance": "Each step is played with the set probability, otherwise silenced (a rest); re-rolled every step.",
     "synth.chanceProbability": "Probability (1–100) that a step is played: 100 = every step, 10 = about one in ten.",
     "synth.noteOffset": "Delays the Note On of each step by that share of the synth's own step (one beat divided by its tempo ratio); the Note Off moves by the same delay so the note is not shortened. 0–50 % in steps of 5; 0 = no effect.",

@@ -390,7 +390,7 @@
     "synth.noteLengthTernary": "Division ternaire : triolets, 3 dans le temps de 2 (chaque longueur × 2/3).",
     "synth.noteSustain": "Tenue : chaque note tient toute sa durée. Pizzicato : Note Off juste après le Note On, le release de l'instrument façonne la queue.",
     "synth.noteLegato": "Lie les pixels consécutifs de même hauteur en une seule note tenue (seulement avec la tenue et les longueurs activées).",
-    "synth.quantize": "Recale la grille de pas sur la mesure : à chaque début de période (mesure arrondie au cycle du ratio) un pas tombe pile sur la borne et la phase repart de là. Corrige la phase d'un synthé lancé hors grille ; le ratio choisi est conservé.",
+    "synth.quantize": "Recale le rythme des pas pour que la mesure (arrondie au cycle du ratio) contienne un nombre entier de pas : un synthé lancé sur une borne retombe sur toutes les suivantes, et les pas ne dérivent plus par rapport au maître. Les longueurs de notes sont toujours respectées — une note plus longue que la mesure n'est pas coupée.",
     "synth.chance": "Chaque pas est joué avec la probabilité réglée, sinon réduit au silence (un repos) ; retiré à chaque pas.",
     "synth.chanceProbability": "Probabilité (1–100) qu'un pas soit joué : 100 = chaque pas, 10 = environ un sur dix.",
     "synth.noteOffset": "Retarde le Note On de chaque pas de cette part du pas du synthé (un temps divisé par son ratio de tempo) ; le Note Off est décalé d'autant pour ne pas raccourcir la note. 0–50 % par pas de 5 ; 0 = aucun effet.",
