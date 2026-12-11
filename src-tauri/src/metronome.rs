@@ -1069,6 +1069,32 @@ impl TickConfig {
     }
 }
 
+/// Step rate of a synth, in beats of its own tempo per metronome beat: its
+/// tempo ratio, snapped to the exact fraction dividing the quantize period when
+/// the quantize is on (see [`quantized_ratio`]). Snapping the rate is what keeps
+/// the steps in phase with the master: a synth launched on a boundary (its
+/// launch gate resets the accumulator there) stays on every later boundary,
+/// without the tick ever forcing a step — which would cut a note longer than the
+/// period.
+///
+/// The single place that decides a synth's step rate, shared by the metronome
+/// tick and the manual step, so a note lasts the same time whichever drives it.
+/// A non-finite or non-positive ratio (never produced by the UI, which snaps to
+/// [`crate::state::TEMPO_RATIOS`]) falls back to 1.
+fn step_ratio_for(config: &SynthConfig, signature: TimeSignature) -> f64 {
+    let ratio = if config.tempo_ratio.is_finite() && config.tempo_ratio > 0.0 {
+        config.tempo_ratio
+    } else {
+        1.0
+    };
+    if config.quantize {
+        let period = quantize_period_wakes(ratio, signature);
+        quantized_ratio(ratio, period)
+    } else {
+        ratio
+    }
+}
+
 /// Sequence index of the pixel under the playhead once the grid
 /// dimensions changed. Zones are grid coordinates, kept (clipped) as-is
 /// across a column-count change, so the playhead stays on the same (x, y)
@@ -2729,10 +2755,18 @@ pub(crate) fn sleep_until(deadline: Instant) {
 /// on the internal/master timeline (exact), or `Instant::now()` when the
 /// wakes are driven by an external MIDI clock (the next instant is only
 /// estimated from the smoothed tempo).
+///
+/// `epoch_ms` and `now` are the two clocks read **together** at the top of the
+/// wake: the announcements convert a monotonic instant to a wall-clock one with
+/// that pair instead of re-reading both clocks per event, so every event of a
+/// wake agrees on the same reference (a wall-clock step between two reads
+/// cannot skew them against each other).
 #[derive(Clone, Copy)]
 struct WakeBase {
     base: Instant,
     period: Duration,
+    epoch_ms: f64,
+    now: Instant,
 }
 
 /// Per-synth wake timing used to announce the next step: the wake base plus
@@ -2742,6 +2776,8 @@ struct WakeTiming {
     base: Instant,
     period: Duration,
     step_ratio: f64,
+    epoch_ms: f64,
+    now: Instant,
 }
 
 /// Number of wakes until the next step, from the post-step tempo accumulator
@@ -2823,8 +2859,8 @@ fn announce_next_pixel(
         timing.step_ratio,
         timing.base,
         timing.period,
-        epoch_ms(),
-        Instant::now(),
+        timing.epoch_ms,
+        timing.now,
     ) else {
         return;
     };
@@ -2897,28 +2933,13 @@ fn tick_synth(
         }
     }
 
-    // Quantize period, in wakes: the bar rounded up to a multiple of the
-    // ratio's cycle (see quantize_period_wakes). 0 when the quantize is off.
-    let quantize_period = if synth.config.quantize {
-        quantize_period_wakes(synth.config.tempo_ratio, tick.time_signature)
-    } else {
-        0
-    };
-    // Step rate of the synth's own tempo: the ratio, snapped to the exact
-    // fraction dividing the period when the quantize is on (see
-    // quantized_ratio). Snapping the rate is what keeps the steps in phase
-    // with the master: a synth launched on a boundary (its launch gate resets
-    // the accumulator there) stays on every later boundary, without the tick
-    // ever forcing a step — which would cut a note longer than the period.
-    let step_ratio = if quantize_period > 0 {
-        quantized_ratio(synth.config.tempo_ratio, quantize_period)
-    } else {
-        synth.config.tempo_ratio
-    };
+    let step_ratio = step_ratio_for(&synth.config, tick.time_signature);
     let timing = wake_base.map(|b| WakeTiming {
         base: b.base,
         period: b.period,
         step_ratio,
+        epoch_ms: b.epoch_ms,
+        now: b.now,
     });
 
     // Launch gate: a synth just started has not played its first pixel yet
@@ -3113,13 +3134,14 @@ fn run_metronome(
         // The period is re-read live so a tempo change is reflected on the
         // next emission.
         let wake_period = Duration::from_nanos(wake_period_ns(bpm.load(Ordering::Relaxed)));
+        // The wake's clock reference: both clocks read once, back to back, for
+        // every announcement of this wake (see WakeBase).
+        let now = Instant::now();
         let wake_base = Some(WakeBase {
-            base: if clock_mode {
-                Instant::now()
-            } else {
-                pacer.next
-            },
+            base: if clock_mode { now } else { pacer.next },
             period: wake_period,
+            epoch_ms: epoch_ms(),
+            now,
         });
 
         // Beat boundary of the current time signature (the beat unit is the
@@ -3159,7 +3181,7 @@ fn run_metronome(
             if let Some(wb) = wake_base {
                 let next_beat = beat + 1;
                 let due_at_ms =
-                    next_beat_due_at_ms(unit, wake, wb.base, wb.period, epoch_ms(), Instant::now());
+                    next_beat_due_at_ms(unit, wake, wb.base, wb.period, wb.epoch_ms, wb.now);
                 let _ = app.emit(
                     "metronome-upcoming",
                     MetronomeUpcoming {
@@ -3513,11 +3535,9 @@ pub fn step_synth(
     // released them. A step skipped by the play pattern (a rest) leaves the
     // sounding notes untouched.
     if outcome.played && synth.config.note_sustain {
-        let ratio = if synth.config.tempo_ratio > 0.0 {
-            synth.config.tempo_ratio
-        } else {
-            1.0
-        };
+        // Same step rate as the metronome tick: a note lasts the same time
+        // whichever drives it (see `step_ratio_for`).
+        let ratio = step_ratio_for(&synth.config, tick.time_signature);
         let beats = outcome.length.unwrap_or(1.0);
         let step_ns = ((beat_ns as f64) * beats / ratio).round().max(1.0) as u64;
         let delay = Duration::from_nanos(step_ns)
@@ -4861,6 +4881,47 @@ mod tests {
         // A quarter note keeps the bar grid: one step per bar pair here
         let steps = simulate_quantized(0.5, Some(1.0), TimeSignature::FourFour, 3 * period + 1);
         assert_eq!(steps, vec![0, 24, 48, 72, 96, 120, 144]);
+    }
+
+    /// The manual step and the metronome tick must agree on a synth's step
+    /// rate, or a note played by the step button would not last the same time as
+    /// the same note played by the transport.
+    #[test]
+    fn the_manual_step_shares_the_tick_step_rate() {
+        let config = |ratio: f64, quantize: bool| SynthConfig {
+            tempo_ratio: ratio,
+            quantize,
+            ..SynthConfig::default()
+        };
+        // Quantize off: the plain ratio, whatever the signature
+        for signature in [TimeSignature::FourFour, TimeSignature::SevenEight] {
+            assert_eq!(
+                step_ratio_for(&config(4.0 / 3.0, false), signature),
+                4.0 / 3.0
+            );
+        }
+        // Quantize on: the same snapped rate the tick accumulates
+        for signature in [TimeSignature::FourFour, TimeSignature::ThreeFour] {
+            let period = quantize_period_wakes(4.0 / 3.0, signature);
+            assert_eq!(
+                step_ratio_for(&config(4.0 / 3.0, true), signature),
+                quantized_ratio(4.0 / 3.0, period)
+            );
+        }
+        // The 4/3 rate divides a 72-wake period (6 beats) exactly
+        assert!(
+            (step_ratio_for(&config(4.0 / 3.0, true), TimeSignature::FourFour) - 4.0 / 3.0).abs()
+                < 1e-12
+        );
+        // A hand-edited zero or NaN falls back to one beat per beat
+        assert_eq!(
+            step_ratio_for(&config(0.0, false), TimeSignature::FourFour),
+            1.0
+        );
+        assert_eq!(
+            step_ratio_for(&config(f64::NAN, true), TimeSignature::FourFour),
+            1.0
+        );
     }
 
     #[test]
