@@ -61,6 +61,19 @@ const synthTabs = document.querySelector('.synth-tabs');
 const placeholder = document.querySelector('.synth-list-body .placeholder-text');
 const playAllBtn = document.querySelector('#play-all-btn');
 
+// One delegated listener closes every color picker whose card the click left:
+// a picker belongs to its card (clicking elsewhere in the card keeps it open,
+// like the disc's own toggle expects), so the per-card variant is a single
+// document-level listener instead of one per synth — cards come and go on
+// every removal and session load. The disc's own handler stops propagation,
+// so opening a picker never closes it in the same click.
+document.addEventListener('click', (e) => {
+    document.querySelectorAll('.synth-color-picker').forEach(picker => {
+        const card = picker.closest('.synth-block');
+        if (!card || !card.contains(e.target)) picker.classList.add('hidden');
+    });
+});
+
 // Accordion state: exactly one synth card is expanded (.active) at a time,
 // the others collapse to a thin title bar. The active synth's id is kept
 // here so it survives tab drags and id renumbering.
@@ -905,10 +918,10 @@ export function createSynthElement(id, cfg = null) {
         });
     });
 
-    // Close the picker when clicking elsewhere
-    document.addEventListener('click', (e) => {
-        if (!el.contains(e.target)) colorPicker.classList.add('hidden');
-    });
+    // Close the picker when clicking elsewhere: a single delegated document
+    // listener (see the module constants) closes every picker whose card the
+    // click left, so no per-card listener outlives the card.
+
     el.querySelector('.synth-channel').addEventListener('change', (e) => {
         invoke('set_synth_channel', { id, channel: Number(e.target.value) })
             .catch(err => console.error('Error in set_synth_channel:', err));
