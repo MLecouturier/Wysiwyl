@@ -441,6 +441,45 @@
     "metronome.timeSignatureDenominator": "Note value of one beat (1, 2, 4, 8 or 16); sixteenth is the smallest exact unit.",
     "update.check": "Checks the GitHub releases for a newer stable version."
   },
+  "quickstart": {
+    "open": "Quickstart guide",
+    "title": "Quickstart",
+    "close": "Close the guide",
+    "prev": "Back",
+    "next": "Next",
+    "finish": "Finish",
+    "goToStep": "Go to step {step} of {total}",
+    "dontShowAgain": "Don't show at startup",
+    "noSound": "No sound? Wysiwyl only sends MIDI: pick an instrument or a DAW listening to the chosen output port (the “Wysiwyl” virtual port on macOS and Linux, loopMIDI on Windows).",
+    "further": "Going further: save the session as a .wysiwyl file, modulate the image with the LFOs, launch synth combinations with the scenes, and hover any control with the footer's help button for a detailed explanation.",
+    "steps": {
+      "load": {
+        "title": "Load an image",
+        "body": "Browse opens an image (or a .wysiwyl session). Columns sets how many pixels wide the reading grid is: fewer columns mean bigger pixels and fewer notes.",
+        "alt": "Wysiwyl with a photo loaded and the reading grid set to 207 columns"
+      },
+      "synth": {
+        "title": "Add a synth",
+        "body": "The + button adds a synthesizer. Pick its MIDI output, a channel and a color; Monophonic plays the hue as one note, Polyphonic reads red, green and blue as a chord.",
+        "alt": "A single synth card with its zone tools and its MIDI settings"
+      },
+      "zones": {
+        "title": "Draw zones",
+        "body": "Arm the rectangle, lasso or magic-wand tool, then drag over the image: only those pixels will sound. Alt+drag removes pixels, Shift+drag silences them.",
+        "alt": "Two zones drawn on the image, a lasso and a rectangle"
+      },
+      "multi": {
+        "title": "Multiply the synths",
+        "body": "Every synth keeps its own zones and plays alongside the others. Give each one its port, channel and color to tell them apart.",
+        "alt": "Four synths, each with its own zone on the image"
+      },
+      "play": {
+        "title": "Play",
+        "body": "Space starts or stops every synth, Shift+Space cuts all notes at once. The image is then read column after column, in tempo.",
+        "alt": "The four synths playing, the main button switched to Pause All"
+      }
+    }
+  },
   "errors": {
     "generic": "An error occurred: {details}",
     "no_image_loaded_for_synth": "Please load an image before adding a synthesizer.",

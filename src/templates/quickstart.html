@@ -1,0 +1,82 @@
+<!-- Quickstart guide: a five-slide carousel opened on first launch (and
+     whenever the app version changes) by js/core/quickstart.js, or at any
+     time from the footer's book button. The slides are static: the code only
+     toggles the visible one, the dots and the label of the last button, so
+     every text goes through the i18n dictionary. Images live in
+     assets/quickstart/ (copies of the screenshots published under docs/). -->
+<div class="quickstart-modal modal-overlay hidden" role="dialog" aria-modal="true" data-i18n-aria-label="quickstart.title">
+    <div class="modal-box modal-box-wide quickstart-box">
+        <button type="button" class="icon-btn quickstart-close" data-i18n-title="quickstart.close" data-i18n-aria-label="quickstart.close">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+        <h3 class="quickstart-title" data-i18n="quickstart.title"></h3>
+
+        <div class="quickstart-slides">
+            <section class="quickstart-slide" data-step="0">
+                <img class="quickstart-image" src="assets/quickstart/01-load.png"
+                     data-i18n-alt="quickstart.steps.load.alt" loading="lazy" decoding="async" />
+                <div class="quickstart-text">
+                    <h4 data-i18n="quickstart.steps.load.title"></h4>
+                    <p data-i18n="quickstart.steps.load.body"></p>
+                </div>
+            </section>
+
+            <section class="quickstart-slide hidden" data-step="1">
+                <img class="quickstart-image" src="assets/quickstart/02-synth.png"
+                     data-i18n-alt="quickstart.steps.synth.alt" loading="lazy" decoding="async" />
+                <div class="quickstart-text">
+                    <h4 data-i18n="quickstart.steps.synth.title"></h4>
+                    <p data-i18n="quickstart.steps.synth.body"></p>
+                </div>
+            </section>
+
+            <section class="quickstart-slide hidden" data-step="2">
+                <img class="quickstart-image" src="assets/quickstart/03-zones.png"
+                     data-i18n-alt="quickstart.steps.zones.alt" loading="lazy" decoding="async" />
+                <div class="quickstart-text">
+                    <h4 data-i18n="quickstart.steps.zones.title"></h4>
+                    <p data-i18n="quickstart.steps.zones.body"></p>
+                </div>
+            </section>
+
+            <section class="quickstart-slide hidden" data-step="3">
+                <img class="quickstart-image" src="assets/quickstart/04-multi.png"
+                     data-i18n-alt="quickstart.steps.multi.alt" loading="lazy" decoding="async" />
+                <div class="quickstart-text">
+                    <h4 data-i18n="quickstart.steps.multi.title"></h4>
+                    <p data-i18n="quickstart.steps.multi.body"></p>
+                </div>
+            </section>
+
+            <section class="quickstart-slide hidden" data-step="4">
+                <img class="quickstart-image" src="assets/quickstart/05-play.png"
+                     data-i18n-alt="quickstart.steps.play.alt" loading="lazy" decoding="async" />
+                <div class="quickstart-text">
+                    <h4 data-i18n="quickstart.steps.play.title"></h4>
+                    <p data-i18n="quickstart.steps.play.body"></p>
+                    <p class="quickstart-further" data-i18n="quickstart.further"></p>
+                </div>
+            </section>
+        </div>
+
+        <p class="quickstart-note" data-i18n="quickstart.noSound"></p>
+
+        <div class="quickstart-actions">
+            <label class="quickstart-dismiss">
+                <input type="checkbox" class="quickstart-dismiss-check" />
+                <span data-i18n="quickstart.dontShowAgain"></span>
+            </label>
+            <div class="flex-fill"></div>
+            <div class="quickstart-dots">
+                <button type="button" class="quickstart-dot" data-step="0"></button>
+                <button type="button" class="quickstart-dot" data-step="1"></button>
+                <button type="button" class="quickstart-dot" data-step="2"></button>
+                <button type="button" class="quickstart-dot" data-step="3"></button>
+                <button type="button" class="quickstart-dot" data-step="4"></button>
+            </div>
+            <div class="flex-fill"></div>
+            <button type="button" class="secondary quickstart-prev" data-i18n="quickstart.prev"></button>
+            <button type="button" class="primary quickstart-next" data-i18n="quickstart.next"></button>
+        </div>
+    </div>
+</div>

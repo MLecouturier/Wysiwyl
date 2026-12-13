@@ -85,6 +85,7 @@ A JSONC file — JSON with `//` and `/* */` comments (opened with the gear butto
 - `pizzicato_gate_ms` — minimum note duration in pizzicato mode.
 - `cursor_lead_ms` — how far ahead of the sound the playback cursor, the metronome beat display and the synth play-pattern step are drawn, in ms (0 = disabled).
 - `undo_depth` — depth of the zone/silence undo history.
+- `quickstart_dismissed_version` — app version for which the quickstart guide was dismissed at startup; empty (the default) shows the guide at the next launch, and an older version shows it again after an update. Managed by the guide's checkbox; edit it back to `""` to see the guide again.
 
 ### Keyboard Shortcuts
 A footer button opens the full list. Main ones: Space (play/stop all), Shift+Space (panic), 1–8 (reveal a synth), Ctrl/Cmd+1–8 (play/stop), Alt+1–8 (mute), Ctrl/Cmd+Alt+1–8 (rewind), Ctrl/Cmd+S / O (save / open a file), Ctrl/Cmd+Z / Shift+Z (undo / redo), Ctrl/Cmd+M (projection), Esc (cancel), Enter (apply crop/transform).
@@ -116,19 +117,22 @@ npm test            # JS tests — cargo test for the Rust ones
 ```
 In the app: load an image and set the grid and adjustments; add synthesizers and pick a MIDI port, channel and color; draw zones; press Play (or "play all"); save the session as a `.wysiwyl` file.
 
+New to Wysiwyl? The guide shown on first launch (footer book button to reopen it) walks through the five steps; the written version is [docs/QUICKSTART.md](docs/QUICKSTART.md).
+
 ## Project Structure
 ```text
 wysiwyl/
 ├── LICENSE
 ├── README.md / README.fr.md
 ├── package.json
+├── docs/                   # quickstart guides (EN/FR), performance report
 ├── src/
 │   ├── index.html          # main window
 │   ├── viewer.html         # projection window
 │   ├── assets/  fonts/  i18n/
 │   ├── css/                # compiled styles (+ .min)
 │   ├── scss/               # _variables, _mixins, _fonts, _reset, _utilities, components/
-│   ├── templates/          # synth card / tab / note-range
+│   ├── templates/          # synth card / tab / note-range, quickstart guide
 │   └── js/
 │       ├── main.js
 │       └── audio/  core/  image/  mirror/  session/  synth/

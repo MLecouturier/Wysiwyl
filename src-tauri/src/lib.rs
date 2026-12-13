@@ -80,6 +80,7 @@ pub fn run() {
             config::open_config_file,
             config::set_time_signature,
             config::set_default_synth_from,
+            config::set_quickstart_dismissed_version,
             // --- Image (image_processing.rs) ---
             image_processing::rotate_image,
             image_processing::crop_image,

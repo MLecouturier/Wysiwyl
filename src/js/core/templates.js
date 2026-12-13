@@ -7,7 +7,7 @@
 // names and data-i18n* attributes they carry — renaming any of them
 // breaks the app.
 
-const TEMPLATE_NAMES = ['synth-card', 'synth-tab', 'synth-note-range', 'scene-row', 'color-swatch'];
+const TEMPLATE_NAMES = ['synth-card', 'synth-tab', 'synth-note-range', 'scene-row', 'color-swatch', 'quickstart'];
 
 // Root element each template must carry. Two distinct HTML-serving
 // layers inject a <script> into every text/html response: the CLI's
@@ -24,6 +24,7 @@ const EXPECTED_ROOTS = {
     'synth-note-range': '.synth-note-range',
     'scene-row': '.scene-row',
     'color-swatch': '.color-swatch',
+    'quickstart': '.quickstart-modal',
 };
 
 // Map<name, Element> of each template's root element

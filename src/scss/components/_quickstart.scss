@@ -1,0 +1,128 @@
+// ==========================================================================
+// Quickstart guide
+// ==========================================================================
+// Five-slide carousel (modal-overlay + modal-box-wide), markup in
+// src/templates/quickstart.html, opened by js/core/quickstart.js. One slide
+// per step: the screenshot on the left, the text on the right; a fixed footer
+// keeps the dots, the "don't show again" checkbox and the navigation in
+// place while the slides change.
+@use '../variables' as *;
+
+.quickstart-box {
+    position: relative;
+    width: min(58rem, 94vw);
+    gap: .75rem;
+}
+
+// Close button: pinned in the box's top-right corner, out of the flow, so the
+// title row keeps its full width for the heading.
+.quickstart-close {
+    position: absolute;
+    top: .5rem;
+    right: .5rem;
+}
+
+// Leaves room for the close button in the corner (two classes so it wins over
+// the shared `.modal-box h3` rule)
+.quickstart-box .quickstart-title {
+    padding-right: 2rem;
+    margin-bottom: .25rem;
+}
+
+.quickstart-slides {
+    // The image column takes the room, the text column stays readable
+    display: grid;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.quickstart-slide {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(11rem, 1fr);
+    gap: 1rem;
+    align-items: start;
+}
+
+.quickstart-image {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid $color-border;
+    border-radius: $border-radius-base;
+    background-color: $color-bg-viewer;
+}
+
+.quickstart-text {
+    h4 {
+        margin-bottom: .375rem;
+        font-size: $font-size-lg;
+        font-weight: 600;
+        color: $color-text-primary;
+    }
+
+    p {
+        margin-bottom: .75rem;
+        font-size: $font-size-sm;
+        line-height: 1.45;
+        color: $color-text-secondary;
+    }
+}
+
+// "Going further" line, on the last slide only
+.quickstart-further {
+    padding-left: .5rem;
+    border-left: 2px solid $color-accent;
+    font-size: $font-size-xs;
+    color: $color-text-muted;
+}
+
+// Permanent note under the carousel ("No sound?")
+.quickstart-note {
+    margin: 0;
+    padding: .5rem .75rem;
+    border-radius: $border-radius-base;
+    background-color: $color-bg-medium;
+    font-size: $font-size-xs;
+    line-height: 1.4;
+    color: $color-text-muted;
+}
+
+.quickstart-actions {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.quickstart-dismiss {
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+    font-size: $font-size-sm;
+    color: $color-text-secondary;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.quickstart-dots {
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+}
+
+// One dot per slide; the current one takes the accent (blue = active)
+.quickstart-dot {
+    width: .5rem;
+    height: .5rem;
+    padding: 0;
+    border: 1px solid $color-text-muted;
+    border-radius: $border-radius-round;
+    background-color: transparent;
+    transition: background-color $transition-fast, border-color $transition-fast;
+
+    &:hover { border-color: $color-text-primary; }
+
+    &.active {
+        border-color: $color-accent;
+        background-color: $color-accent;
+    }
+}

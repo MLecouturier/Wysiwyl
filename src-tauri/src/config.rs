@@ -169,6 +169,12 @@ const CONFIG_TEMPLATE: &str = r##"// Wysiwyl — global configuration
   // Depth of the zone/silence undo history (1-500).
   "undo_depth": 0,
 
+  // Version of the app for which the quickstart guide was dismissed with
+  // its "don't show at startup" checkbox. Empty = the guide opens at the
+  // next launch; an older version also brings it back once. Managed by the
+  // app: edit it to "" to see the guide again at the next start.
+  "quickstart_dismissed_version": "",
+
   // Internal schema version, managed automatically. Do not edit.
   "config_version": 0
 }"##;
@@ -384,6 +390,12 @@ pub struct AppConfig {
     /// Depth of the undo/redo history for zone and silence edits (number
     /// of steps kept). Hand-edited values are clamped to 1–500 on load.
     pub undo_depth: u32,
+    /// Version of the app whose quickstart guide the user asked not to see
+    /// at startup again ("Don't show at startup" checkbox). Empty = never
+    /// dismissed, so the guide opens at the next launch. A version different
+    /// from the running one (i.e. after an update) shows the guide once more.
+    /// Written by the app itself (`set_quickstart_dismissed_version`).
+    pub quickstart_dismissed_version: String,
     /// Schema version of the file (see [`CONFIG_VERSION`]). Absent in files
     /// written before it existed: the field-level default reads them as 0,
     /// so the one-time migrations run once and are then recorded here.
@@ -408,6 +420,7 @@ impl Default for AppConfig {
             pizzicato_gate_ms: 40,
             cursor_lead_ms: 40,
             undo_depth: 25,
+            quickstart_dismissed_version: String::new(),
             config_version: CONFIG_VERSION,
         }
     }
@@ -472,6 +485,14 @@ impl AppConfig {
         self.cursor_lead_ms = self.cursor_lead_ms.min(500);
         // Undo history depth: at least one step, capped to stay reasonable
         self.undo_depth = self.undo_depth.clamp(1, 500);
+        // Dismissed quickstart version: a version string, trimmed and kept
+        // short (it is only ever compared to the running version)
+        self.quickstart_dismissed_version = self
+            .quickstart_dismissed_version
+            .trim()
+            .chars()
+            .take(64)
+            .collect();
         // Startup tempo: the metronome's range (a 0 or a huge value would
         // stall or spin the metronome thread)
         self.default_bpm = self.default_bpm.clamp(20, 300);
@@ -915,6 +936,25 @@ pub fn set_default_synth_from(
     Ok(())
 }
 
+/// Records the app version whose quickstart guide the user asked not to see
+/// at startup again, and persists it in the config file. `version = None`
+/// clears the key (the guide shows again at the next launch). The frontend
+/// sends its own version, so the check stays a plain string comparison with
+/// the version read from the Tauri app API.
+#[tauri::command]
+pub fn set_quickstart_dismissed_version(
+    app: AppHandle,
+    version: Option<String>,
+    state: State<'_, ConfigState>,
+) {
+    let snapshot = {
+        let mut config = state.config.lock_safe();
+        config.quickstart_dismissed_version = version.unwrap_or_default();
+        config.clone()
+    };
+    save_config(&app, &snapshot);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -942,6 +982,42 @@ mod tests {
             .remove("velocity_min");
         let full = serde_json::to_value(AppConfig::default()).unwrap();
         assert!(!covers_fields(&raw, &full));
+    }
+
+    #[test]
+    fn quickstart_dismissed_version_defaults_to_empty_and_is_documented() {
+        // A file written before the guide existed must read as "never
+        // dismissed" (the guide opens) and be completed on load.
+        let raw: serde_json::Value = serde_json::from_str(r#"{ "default_bpm": 120 }"#).unwrap();
+        let config: AppConfig = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(config.quickstart_dismissed_version, "");
+        let full = serde_json::to_value(AppConfig::default()).unwrap();
+        assert!(!covers_fields(&raw, &full));
+
+        // The dismissed version is a plain string compared to the running one
+        let config = AppConfig {
+            quickstart_dismissed_version: "2.23.6".to_string(),
+            ..AppConfig::default()
+        };
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["quickstart_dismissed_version"], "2.23.6");
+    }
+
+    #[test]
+    fn sanitize_trims_the_dismissed_quickstart_version() {
+        let mut config = AppConfig {
+            quickstart_dismissed_version: format!("  {}  ", "9".repeat(80)),
+            ..AppConfig::default()
+        };
+        config.sanitize();
+        assert_eq!(config.quickstart_dismissed_version, "9".repeat(64));
+
+        let mut config = AppConfig {
+            quickstart_dismissed_version: "   ".to_string(),
+            ..AppConfig::default()
+        };
+        config.sanitize();
+        assert_eq!(config.quickstart_dismissed_version, "");
     }
 
     #[test]

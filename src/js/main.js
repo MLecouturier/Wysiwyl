@@ -59,6 +59,7 @@ import { initHighlights, invalidateHighlight, resetHighlights } from './synth/hi
 import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
 import './core/shortcuts-dialog.js';
 import { initUpdater } from './core/updater.js';
+import { initQuickstart } from './core/quickstart.js';
 import {
     syncLabels, updatePreviewSrc, refresh, exitCropMode, closeTransformPanel,
     isTransformActive, redrawTransformOverlay,
@@ -180,7 +181,11 @@ function applyConfig(config, { syncScales = false } = {}) {
     metronome.setLeadMs(config.cursor_lead_ms);
 }
 
-invoke('get_config').then(config => {
+// The payload is kept as a promise: the quickstart guide, opened at startup
+// below, reads its dismissed version from it instead of calling get_config
+// a second time.
+const configPromise = invoke('get_config');
+configPromise.then(config => {
     metronome.setBpm(config.default_bpm);
     applyConfig(config);
 }).catch(err => console.error('Error in get_config:', err));
@@ -1447,4 +1452,9 @@ window.__TAURI__.event.listen('synth-pixel-tick', (event) => {
         && shownGrid && shownGrid.w === tickW && shownGrid.h === tickH;
     if (!alreadyShown) drawSynthPixel(id, cursor, muted, tickW, tickH);
 }).catch(err => console.error('Error in synth-pixel-tick listener:', err));
+
+// Quickstart guide: opened on the first launch and after every update (the
+// config stores the dismissed version), and at any time from the footer
+// button. Wired last so the whole UI exists when the modal opens.
+initQuickstart({ config: configPromise });
 

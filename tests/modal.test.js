@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { openModal, closeModal } from '../src/js/core/modal.js';
+import { openModal, closeModal, whenModalsClosed } from '../src/js/core/modal.js';
 import { shortcuts, SCOPE } from '../src/js/core/shortcuts.js';
 
 // The manager installs its Tab trap on `document` and probes
@@ -111,4 +111,49 @@ test('Escape runs the topmost modal own onRequestClose, not a blind close', () =
 test('Escape without a modal does not consume the key', () => {
     assert.equal(shortcuts.isScopeActive(SCOPE.MODAL), false);
     assert.equal(shortcuts.handleEvent(escapeEvent()), false);
+});
+
+test('whenModalsClosed runs immediately when nothing is open', () => {
+    let ran = 0;
+    whenModalsClosed(() => { ran += 1; });
+    assert.equal(ran, 1);
+});
+
+test('whenModalsClosed waits for the last modal and runs once', () => {
+    const first = makeOverlay();
+    const second = makeOverlay();
+    let ran = 0;
+
+    openModal(first);
+    openModal(second);
+    whenModalsClosed(() => { ran += 1; });
+
+    // Still stacked: nothing runs
+    closeModal(second);
+    assert.equal(ran, 0);
+
+    closeModal(first);
+    assert.equal(ran, 1);
+
+    // One-shot: a later modal does not replay it
+    const third = makeOverlay();
+    openModal(third);
+    closeModal(third);
+    assert.equal(ran, 1);
+});
+
+test('whenModalsClosed callbacks may open a modal themselves', () => {
+    const first = makeOverlay();
+    const dialog = makeOverlay();
+    openModal(first);
+    // The quickstart guide is deferred like this: the callback opens its own
+    // modal as soon as the stack empties.
+    whenModalsClosed(() => openModal(dialog));
+
+    closeModal(first);
+    assert.equal(dialog.hidden, false);
+    assert.equal(shortcuts.isScopeActive(SCOPE.MODAL), true);
+
+    closeModal(dialog);
+    assert.equal(shortcuts.isScopeActive(SCOPE.MODAL), false);
 });

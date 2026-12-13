@@ -2517,6 +2517,114 @@ kbd {
   transition: transform 0.15s linear;
 }
 
+.quickstart-box {
+  position: relative;
+  width: min(58rem, 94vw);
+  gap: 0.75rem;
+}
+
+.quickstart-close {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+
+.quickstart-box .quickstart-title {
+  padding-right: 2rem;
+  margin-bottom: 0.25rem;
+}
+
+.quickstart-slides {
+  display: grid;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.quickstart-slide {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(11rem, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.quickstart-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #333;
+  border-radius: 0.25rem;
+  background-color: #141414;
+}
+
+.quickstart-text h4 {
+  margin-bottom: 0.375rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #e0e0e0;
+}
+.quickstart-text p {
+  margin-bottom: 0.75rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #ccc;
+}
+
+.quickstart-further {
+  padding-left: 0.5rem;
+  border-left: 2px solid #3a7bd5;
+  font-size: 0.7rem;
+  color: #9a9a9a;
+}
+
+.quickstart-note {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.25rem;
+  background-color: #232323;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: #9a9a9a;
+}
+
+.quickstart-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.quickstart-dismiss {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.8rem;
+  color: #ccc;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quickstart-dots {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.quickstart-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  padding: 0;
+  border: 1px solid #9a9a9a;
+  border-radius: 1rem;
+  background-color: transparent;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+.quickstart-dot:hover {
+  border-color: #e0e0e0;
+}
+.quickstart-dot.active {
+  border-color: #3a7bd5;
+  background-color: #3a7bd5;
+}
+
 .gap-1 {
   gap: 0.25rem;
 }

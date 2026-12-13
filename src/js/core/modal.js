@@ -10,11 +10,15 @@
 //
 // The scope and the trap are installed with the first modal and released
 // with the last, so global shortcuts stay blocked for as long as any modal
-// is open — and never longer.
+// is open — and never longer. `whenModalsClosed` lets a startup popup wait
+// for the stack to empty instead of landing on top of an open dialog.
 
 import { registerShortcut, activateScope, deactivateScope, SCOPE } from './shortcuts.js';
 
 const stack = []; // { overlay, onRequestClose, previousFocus }
+// Callbacks waiting for the stack to empty (one-shot). Used by the startup
+// popups that must not land on top of an already open modal.
+const pendingWhenClosed = [];
 let trapInstalled = false;
 
 const top = () => stack[stack.length - 1] || null;
@@ -72,6 +76,14 @@ export function openModal(overlay, { initialFocus = null, onRequestClose = null 
     if (target && typeof target.focus === 'function') target.focus();
 }
 
+/// Runs `fn` now when no modal is open, or once the last one closes. Lets a
+/// startup popup (the quickstart guide) wait for the update modal or any
+/// other dialog instead of landing on top of it. One-shot: `fn` runs once.
+export function whenModalsClosed(fn) {
+    if (stack.length === 0) { fn(); return; }
+    pendingWhenClosed.push(fn);
+}
+
 /// Closes `overlay`, restores the focus it had before opening, and releases
 /// the modal scope once the stack is empty.
 export function closeModal(overlay) {
@@ -82,6 +94,9 @@ export function closeModal(overlay) {
     if (stack.length === 0) {
         deactivateScope(SCOPE.MODAL);
         removeTrap();
+        // Deferred openers run once the stack is empty; the callbacks may
+        // open a modal themselves, so the list is emptied first.
+        for (const fn of pendingWhenClosed.splice(0)) fn();
     }
     if (entry.previousFocus && typeof entry.previousFocus.focus === 'function') {
         entry.previousFocus.focus();

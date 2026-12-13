@@ -85,6 +85,7 @@ Un fichier JSONC — du JSON avec commentaires `//` et `/* */` (ouvert via le bo
 - `pizzicato_gate_ms` — durée minimale de note en mode pizzicato.
 - `cursor_lead_ms` — avance du curseur de lecture, de l'affichage du temps du métronome et du pas de motif de lecture des synthés sur le son, en ms (0 = désactivé).
 - `undo_depth` — profondeur de l'historique d'annulation des zones/silences.
+- `quickstart_dismissed_version` — version de l'application pour laquelle le guide de démarrage a été masqué au lancement ; vide (valeur par défaut) affiche le guide au prochain démarrage, et une version plus ancienne le réaffiche après une mise à jour. Gérée par la case du guide ; remettez `""` pour le revoir.
 
 ### Raccourcis clavier
 Un bouton du pied de page ouvre la liste complète. Principaux : Espace (tout jouer/arrêter), Shift+Espace (panic), 1–8 (déployer un synthé), Ctrl/Cmd+1–8 (lecture/arrêt), Alt+1–8 (mute), Ctrl/Cmd+Alt+1–8 (retour au début), Ctrl/Cmd+S / O (sauver / ouvrir un fichier), Ctrl/Cmd+Z / Shift+Z (annuler / rétablir), Ctrl/Cmd+M (projection), Échap (annuler), Entrée (appliquer recadrage/transformation).
@@ -116,19 +117,22 @@ npm test            # tests JS — cargo test pour les tests Rust
 ```
 Dans l'application : chargez une image et réglez la grille et les ajustements ; ajoutez des synthétiseurs et choisissez un port, un canal et une couleur ; tracez des zones ; appuyez sur Play (ou « tout jouer ») ; sauvegardez la session dans un fichier `.wysiwyl`.
 
+Nouveau sur Wysiwyl ? Le guide affiché au premier lancement (bouton livre du pied de page pour le rouvrir) parcourt les cinq étapes ; la version écrite est dans [docs/QUICKSTART.fr.md](docs/QUICKSTART.fr.md).
+
 ## Structure du projet
 ```text
 wysiwyl/
 ├── LICENSE
 ├── README.md / README.fr.md
 ├── package.json
+├── docs/                   # guides de démarrage (EN/FR), rapport de performance
 ├── src/
 │   ├── index.html          # fenêtre principale
 │   ├── viewer.html         # fenêtre de projection
 │   ├── assets/  fonts/  i18n/
 │   ├── css/                # styles compilés (+ .min)
 │   ├── scss/               # _variables, _mixins, _fonts, _reset, _utilities, components/
-│   ├── templates/          # carte / onglet / plage de notes de synthé
+│   ├── templates/          # carte / onglet / plage de notes de synthé, guide de démarrage
 │   └── js/
 │       ├── main.js
 │       └── audio/  core/  image/  mirror/  session/  synth/

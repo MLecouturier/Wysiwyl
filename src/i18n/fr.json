@@ -441,6 +441,45 @@
     "metronome.timeSignatureDenominator": "Valeur de note d'un temps (1, 2, 4, 8 ou 16) ; la double croche est la plus petite unité exacte.",
     "update.check": "Vérifie les releases GitHub à la recherche d'une version stable plus récente."
   },
+  "quickstart": {
+    "open": "Guide de démarrage",
+    "title": "Guide de démarrage",
+    "close": "Fermer le guide",
+    "prev": "Précédent",
+    "next": "Suivant",
+    "finish": "Terminer",
+    "goToStep": "Aller à l'étape {step} sur {total}",
+    "dontShowAgain": "Ne plus afficher au démarrage",
+    "noSound": "Pas de son ? Wysiwyl n'envoie que du MIDI : choisissez un instrument ou un DAW à l'écoute du port sélectionné (le port virtuel « Wysiwyl » sous macOS et Linux, loopMIDI sous Windows).",
+    "further": "Aller plus loin : sauvegardez la session dans un fichier .wysiwyl, modulez l'image avec les LFO, lancez des combinaisons de synthés avec les scènes, et survolez un contrôle avec le bouton d'aide du pied de page pour une explication détaillée.",
+    "steps": {
+      "load": {
+        "title": "Charger une image",
+        "body": "Parcourir ouvre une image (ou une session .wysiwyl). Colonnes règle la largeur de la grille de lecture en pixels : moins de colonnes, des pixels plus gros et moins de notes.",
+        "alt": "Wysiwyl avec une photo chargée et la grille de lecture réglée à 207 colonnes"
+      },
+      "synth": {
+        "title": "Ajouter un synthé",
+        "body": "Le bouton + ajoute un synthétiseur. Choisissez sa sortie MIDI, un canal et une couleur ; Monophonique joue la teinte comme une note, Polyphonique lit le rouge, le vert et le bleu comme un accord.",
+        "alt": "Une seule carte de synthé, ses outils de zones et ses réglages MIDI"
+      },
+      "zones": {
+        "title": "Dessiner des zones",
+        "body": "Armez l'outil rectangle, lasso ou baguette magique, puis glissez sur l'image : seuls ces pixels sonneront. Alt+glisser retire des pixels, Maj+glisser les met en silence.",
+        "alt": "Deux zones tracées sur l'image, un lasso et un rectangle"
+      },
+      "multi": {
+        "title": "Multiplier les synthés",
+        "body": "Chaque synthé garde ses propres zones et joue en même temps que les autres. Donnez à chacun son port, son canal et sa couleur pour les distinguer.",
+        "alt": "Quatre synthés, chacun avec sa zone sur l'image"
+      },
+      "play": {
+        "title": "Jouer",
+        "body": "Espace lance ou arrête tous les synthés, Maj+Espace coupe toutes les notes d'un coup. L'image est alors lue colonne après colonne, au tempo.",
+        "alt": "Les quatre synthés en lecture, le bouton principal passé à l'arrêt"
+      }
+    }
+  },
   "errors": {
     "generic": "Une erreur est survenue : {details}",
     "no_image_loaded_for_synth": "Veuillez charger une image avant d'ajouter un synthétiseur.",
