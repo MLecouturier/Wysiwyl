@@ -268,6 +268,26 @@ export function linearRangeSegments(bounds, toggles) {
     return segments;
 }
 
+// Octave divisions of the linear mapping's segments: every C inside a
+// selected range, at its position on the track. A C sitting on a range's own
+// edge is skipped (the segment border and its edge label already mark it).
+// Returns [{ note, position }] with position normalized to [0,1] over the
+// whole track, so it shares the segments' coordinates.
+export function linearOctaveMarks(segments) {
+    const marks = [];
+    segments.forEach(({ lo, hi, start, end }) => {
+        const count = hi - lo + 1;
+        for (let note = lo + 1; note < hi; note++) {
+            if (note % 12 !== 0) continue;
+            marks.push({
+                note,
+                position: start + ((note - lo) / count) * (end - start),
+            });
+        }
+    });
+    return marks;
+}
+
 // Pixel → note derivation, mirroring the backend (metronome.rs) so the
 // front-end can preview the note of any pixel without an IPC round-trip
 // (used by the hover note mode). The order of operations is the backend's:

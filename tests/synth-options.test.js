@@ -11,7 +11,7 @@ import {
     setScales, getScales, scaleOptionsHtml,
     mergedNoteRanges, countScaleNotes,
     pixelHue, rescaleIntoRange, allowedPitches, snapToAllowed, effectiveNoteForPixel,
-    hueSectors, sectorNoteForHue, linearRangeSegments,
+    hueSectors, sectorNoteForHue, linearRangeSegments, linearOctaveMarks,
 } from '../src/js/synth/model.js';
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -297,6 +297,51 @@ test('linearRangeSegments follows custom bounds and narrow ranges', () => {
     assert.equal(segments[0].end, 1 / 4);
     assert.equal(segments[1].start, 1 / 4);
     assert.equal(segments[1].end, 1);
+});
+
+// Positions are compared with a tolerance: they come from a floating-point
+// share of the track, not from an exact rational.
+function assertMarks(marks, expected) {
+    assert.equal(marks.length, expected.length,
+        `expected ${expected.length} marks, got ${marks.length}`);
+    marks.forEach((mark, i) => {
+        assert.equal(mark.note, expected[i][0], `mark ${i}: note`);
+        assert.ok(Math.abs(mark.position - expected[i][1]) < 1e-12,
+            `mark ${i}: position ${mark.position}, expected ${expected[i][1]}`);
+    });
+}
+
+test('linearOctaveMarks marks every C inside the selected ranges', () => {
+    // Bass 21–47 = A0…B2: two octaves start inside, at C1 (24) and C2 (36).
+    assertMarks(linearOctaveMarks(linearRangeSegments(BOUNDS, [true, false, false])), [
+        [24, 3 / 27],
+        [36, 15 / 27],
+    ]);
+    // The full 0–127 range: every C from C0 to C9, the edge C-1 aside.
+    const full = linearOctaveMarks(linearRangeSegments(BOUNDS, ALL));
+    assertMarks(full, Array.from({ length: 10 }, (_, i) => [(i + 1) * 12, ((i + 1) * 12) / 128]));
+});
+
+test('linearOctaveMarks skips a C sitting on a range edge', () => {
+    // Medium 48–71 starts on C3: the edge label already names it, only C4
+    // (60) gets a division.
+    assertMarks(linearOctaveMarks([{ lo: 48, hi: 71, start: 0, end: 1 }]), [[60, 0.5]]);
+    // A range holding no interior C at all (C4 sits on its low edge).
+    assert.deepEqual(linearOctaveMarks([{ lo: 60, hi: 71, start: 0, end: 1 }]), []);
+    // Too narrow for an octave to start inside.
+    assert.deepEqual(linearOctaveMarks([{ lo: 60, hi: 64, start: 0, end: 1 }]), []);
+});
+
+test('linearOctaveMarks follows the segments, not the track', () => {
+    // Bass (27 notes) then treble (37 notes): the treble divisions start
+    // after the bass's share of the track.
+    const segments = linearRangeSegments(BOUNDS, [true, false, true]);
+    assertMarks(linearOctaveMarks(segments), [
+        [24, 3 / 64],
+        [36, 15 / 64],
+        [84, (27 + 84 - 72) / 64],
+        [96, (27 + 96 - 72) / 64],
+    ]);
 });
 
 test('the chromatic C sector only plays C, octaves ascending', () => {

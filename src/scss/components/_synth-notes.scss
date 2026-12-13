@@ -30,10 +30,11 @@
 }
 
 // Rulers under the hue-shift gradient: the sector boundaries/notes in the
-// sector modes, or the selected note ranges in the linear mode, each
-// occupying its share of the track. The gradient is anchored on the thumb,
-// so a track position represents the shifted hue: the rulers stay in place
-// while the colours slide underneath when the shift moves.
+// sector modes, or the selected note ranges (each with an octave division)
+// in the linear mode, each occupying its share of the track. The gradient is
+// anchored on the thumb, so a track position represents the shifted hue: the
+// rulers stay in place while the colours slide underneath when the shift
+// moves.
 .hue-ruler {
     position: relative;
     flex: 1 0 100%;
@@ -64,8 +65,10 @@
     white-space: nowrap;
 }
 
-// A sector label sits on its tick, hence the centering shift
-.hue-sector-label { transform: translateX(-50%); }
+// A sector label sits on its tick, hence the centering shift; the octave
+// labels of the linear mode are centred on their division the same way.
+.hue-sector-label,
+.hue-range-label-octave { transform: translateX(-50%); }
 
 // Linear mapping: one translucent block per selected range, bordered to show
 // its bounds, with the low note value at its left edge and the high note
@@ -79,6 +82,18 @@
     border-left: 2px solid $color-border;
     border-right: 2px solid $color-border;
     border-radius: 2px;
+}
+
+// Octave division inside a linear range: a 1px blade from the top of the
+// ruler down to the label row, crossing the block's bar (same line as the
+// sector ticks), with the octave's low note under it.
+.hue-range-tick {
+    position: absolute;
+    top: 0;
+    width: 1px;
+    height: .24rem;
+    background-color: $color-border;
+    transform: translateX(-50%);
 }
 
 .hue-range-label-low { left: .15rem; }

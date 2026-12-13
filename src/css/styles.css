@@ -2017,7 +2017,8 @@ button.toggle-btn.active:hover {
   white-space: nowrap;
 }
 
-.hue-sector-label {
+.hue-sector-label,
+.hue-range-label-octave {
   transform: translateX(-50%);
 }
 
@@ -2030,6 +2031,15 @@ button.toggle-btn.active:hover {
   border-left: 2px solid #333;
   border-right: 2px solid #333;
   border-radius: 2px;
+}
+
+.hue-range-tick {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 0.24rem;
+  background-color: #333;
+  transform: translateX(-50%);
 }
 
 .hue-range-label-low {

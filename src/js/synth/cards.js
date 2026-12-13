@@ -18,7 +18,7 @@ import { synthElementById } from './model.js';
 import { applyScaleSelection, selectedScaleDef, applyNoteRangeTitles, getSynthColors } from './model.js';
 import { updateZonesLabel, cycleZonesDisplayMode } from './model.js';
 import { synthDisplayName, setPlayButtonState, setSynthPlaying } from './model.js';
-import { applySynthInfoCollapsed, toggleSynthInfoCollapsed, updateNoteRangeInfo, hueSectors, linearRangeSegments, getNoteRangeBounds } from './model.js';
+import { applySynthInfoCollapsed, toggleSynthInfoCollapsed, updateNoteRangeInfo, hueSectors, linearRangeSegments, linearOctaveMarks, getNoteRangeBounds } from './model.js';
 import { isWheelNotch, getTrackpadThreshold } from '../audio/stepper.js';
 import { attachVerticalDrag } from '../core/drag-value.js';
 import { sendProgramSelection, updateProgramDisplay } from './model.js';
@@ -265,7 +265,12 @@ export function setActiveSynth(id) {
     document.querySelectorAll('.synth-menu').forEach(m => m.classList.add('hidden'));
     document.querySelectorAll('.synth-color-picker').forEach(p => p.classList.add('hidden'));
     cancelTransientTools();
-    scrollSynthCardIntoView(synthElementById(targetId));
+    // The hue ruler's octave names are fitted against the laid-out width: a
+    // collapsed card has none, so the ruler built while it was folded is
+    // judged again once it is expanded.
+    const el = synthElementById(targetId);
+    updateHueRuler(el);
+    scrollSynthCardIntoView(el);
 }
 
 // Drops the accordion state (no expanded card), used while rebuilding the
@@ -335,7 +340,8 @@ function setNoteMapping(el, mapping) {
 // per boundary and the pitch class of each sector, in scale order (the tonic
 // first). Linear mapping: one segment per selected note range, its width
 // proportional to the range's number of notes, with the low note value at its
-// left edge and the high note value at its right edge.
+// left edge and the high note value at its right edge, plus a division and
+// the low note of each octave the range contains.
 // The gradient is anchored on the slider's thumb (--hue-rot), so a track
 // position x represents the shifted hue x*360: both rulers stay in place and
 // the colours slide underneath when the shift moves.
@@ -375,8 +381,29 @@ export function updateHueRuler(el) {
             }
             marks.push(block);
         });
+        // A division per octave: the C starting each octave inside a range,
+        // named like the range's own bounds and drawn over the blocks' bars.
+        const octaveLabels = [];
+        linearOctaveMarks(segments).forEach(({ note, position }) => {
+            const left = `${position * 100}%`;
+            const tick = document.createElement('span');
+            tick.className = 'hue-range-tick';
+            tick.style.left = left;
+            const label = document.createElement('span');
+            label.className = 'hue-range-label hue-range-label-octave';
+            label.style.left = left;
+            label.textContent = midiNoteName(note);
+            octaveLabels.push(label);
+            marks.push(tick, label);
+        });
         overlay.replaceChildren(...marks);
+        // Shown before fitting: a ruler left hidden by the sector mode has no
+        // layout to measure.
         overlay.classList.remove('hidden');
+        fitOctaveLabels(overlay, octaveLabels);
+        // A card is built detached (session restore, new synth): nothing to
+        // measure yet, judge again once it has been attached and laid out.
+        requestAnimationFrame(() => fitOctaveLabels(overlay, octaveLabels));
         return;
     }
 
@@ -403,6 +430,42 @@ export function updateHueRuler(el) {
     overlay.replaceChildren(...marks);
     overlay.classList.toggle('hidden', sectors.length === 0);
 }
+
+// Hides the octave names that would sit on a range's own bound labels: the
+// bounds delimit the mapping, they win. Only the name goes — the division's
+// tick stays, a 1px line cannot obscure a name, so a cramped range keeps its
+// edge labels and the octave boundary keeps its mark. Measured rather than
+// guessed: the label widths depend on the font, the track width on the
+// window. Nothing is judged while the card is collapsed (the accordion hides
+// the body, so every rect is empty): the ruler is fitted again when the card
+// is expanded (setActiveSynth) or the window resized.
+function fitOctaveLabels(overlay, labels) {
+    if (labels.length === 0 || overlay.getBoundingClientRect().width === 0) return;
+    const edges = Array.from(overlay.querySelectorAll(
+        '.hue-range-label-low, .hue-range-label-high, .hue-range-label-single'
+    )).map(edge => edge.getBoundingClientRect());
+    // getBoundingClientRect already applies the labels' translateX(-50%), so
+    // the boxes compared here are the ones the eye sees.
+    labels.forEach(label => {
+        const box = label.getBoundingClientRect();
+        const clash = edges.some(edge =>
+            box.left < edge.right && box.right > edge.left
+            && box.top < edge.bottom && box.bottom > edge.top);
+        if (clash) label.classList.add('hidden');
+    });
+}
+
+// A window resize changes the track width without rebuilding the ruler, so a
+// pending fit is re-judged one frame later (resizes fire in bursts).
+let hueRulerResizeRaf = 0;
+window.addEventListener('resize', () => {
+    if (hueRulerResizeRaf) return;
+    hueRulerResizeRaf = requestAnimationFrame(() => {
+        hueRulerResizeRaf = 0;
+        const el = synthListBody.querySelector('.synth-block.active');
+        if (el) updateHueRuler(el);
+    });
+});
 
 // Reflects a newly created synth's backend state (built from the
 // default-synth template) into its UI. No backend calls needed: the state
