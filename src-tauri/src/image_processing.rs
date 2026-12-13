@@ -132,7 +132,13 @@ fn rgba_ipc_response(img: &DynamicImage) -> tauri::ipc::Response {
 /// times a second).
 fn rgba_ipc_response_of(rgba: image::RgbaImage) -> tauri::ipc::Response {
     let (width, height) = rgba.dimensions();
-    let raw = rgba.into_raw();
+    rgba_ipc_response_raw(width, height, rgba.into_raw())
+}
+
+/// Same envelope again, from a flat RGBA buffer already in memory: shared by
+/// the image responses and the synth highlight visualization
+/// (`highlight.rs`), so one frontend decoder serves them all.
+pub(crate) fn rgba_ipc_response_raw(width: u32, height: u32, raw: Vec<u8>) -> tauri::ipc::Response {
     let mut bytes = Vec::with_capacity(12 + raw.len());
     bytes.extend_from_slice(&width.to_le_bytes());
     bytes.extend_from_slice(&height.to_le_bytes());

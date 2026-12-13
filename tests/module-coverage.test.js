@@ -36,6 +36,7 @@ const DOM_ONLY = [
     'src/js/mirror/view.js',       // projection window entry (canvases, IPC)
     'src/js/mirror/window.js',     // opens/closes the Tauri window, monitors
     'src/js/synth/cards.js',       // builds a card from the HTML template
+    'src/js/synth/highlight.js',   // highlight canvas + IPC (state is tested through highlight-model.js)
     'src/js/synth/menu.js',        // popover + copy modal
     'src/js/synth/scenes.js',      // scene rows, drag & drop, launch IPC
 ];

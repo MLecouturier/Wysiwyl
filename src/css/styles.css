@@ -217,6 +217,14 @@ h2 {
   image-rendering: crisp-edges;
 }
 
+.note-highlight-overlay {
+  position: absolute;
+  object-fit: contain;
+  pointer-events: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 .pixel-overlay,
 .cursor-overlay {
   position: absolute;
@@ -1793,6 +1801,38 @@ button.toggle-btn.active:hover {
   letter-spacing: 0.03em;
 }
 
+.synth-section-title.synth-zones-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.2s ease;
+}
+.synth-section-title.synth-zones-title:hover {
+  color: #e0e0e0;
+}
+.synth-section-title.synth-zones-title .material-symbols-outlined {
+  font-size: 1rem;
+  opacity: 0.55;
+  transition: opacity 0.2s ease;
+}
+.synth-section-title.synth-zones-title.active {
+  color: #3a7bd5;
+}
+.synth-section-title.synth-zones-title.active:hover {
+  color: #2d5fa8;
+}
+.synth-section-title.synth-zones-title.active .material-symbols-outlined {
+  opacity: 1;
+}
+
 .synth-section-value,
 .synth-pixel-info,
 .synth-note-range-info {
@@ -1802,8 +1842,8 @@ button.toggle-btn.active:hover {
 }
 
 .synth-section-value {
-  min-width: 4rem;
-  max-width: 4.8rem;
+  min-width: 3.5rem;
+  max-width: 3.5rem;
   flex-grow: 1;
 }
 

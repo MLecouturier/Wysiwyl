@@ -58,6 +58,19 @@
     image-rendering: crisp-edges;
 }
 
+// Note/rhythm highlight: a grid-resolution picture of what the synth will
+// play, stacked over the image and under the zone overlays. It is a surface
+// like the processed preview (sized and positioned by image/zoom.js to the
+// zoom-aware layout rect) and must stay non-interactive: the zone tools draw
+// and pick through it. Always crisp: one grid cell is one block.
+.note-highlight-overlay {
+    position: absolute;
+    object-fit: contain;
+    pointer-events: none;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+}
+
 // Zone highlights and playhead cursors: two stacked canvases covering the
 // image. The cursors have their own layer, above the zones, so their
 // incremental clearing never erases the zone highlights.

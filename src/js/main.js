@@ -55,6 +55,7 @@ import {
     getWandTolerance, setWandTolerance,
 } from './synth/cards.js';
 import { initSynthMenu } from './synth/menu.js';
+import { initHighlights, invalidateHighlight, resetHighlights } from './synth/highlight.js';
 import { initScenes, resetScenes, restoreScenes, getScenesSession } from './synth/scenes.js';
 import './core/shortcuts-dialog.js';
 import { initUpdater } from './core/updater.js';
@@ -154,6 +155,9 @@ function applyConfig(config, { syncScales = false } = {}) {
         updateNoteRangeInfo(Number(el.dataset.synthId));
         updateHueRuler(el);
     });
+    // The note-range bounds feed the pixel → note mapping: an edited config
+    // file must repaint the highlight too.
+    invalidateHighlight();
     // Global time signature: persisted by the backend, applied live. The
     // cards created before the config arrived are re-rendered for it, and
     // the metronome's beat ring is built at rest (one dot per beat unit).
@@ -788,6 +792,7 @@ function teardownSynthUi() {
     synthTabs.querySelectorAll('.synth-tab').forEach(el => el.remove());
     clearSynthRegistry();
     clearActiveSynth();
+    resetHighlights(); // the picture is not saved: a new document starts off
     resetScenes();
     placeholder.classList.remove('hidden');
     // Every card is gone: no tool, pending removal or hover preview may
@@ -1128,6 +1133,7 @@ configureImageEditor({
 syncLabels();
 resetHistory(); // undo baseline for the initial (empty) zone state
 initLfos();     // image modulation widgets under the adjustment sliders
+initHighlights(); // the synth highlight buttons' refresh triggers
 
 // The mute rest glyph is only ever drawn on a canvas; canvas fillText
 // does NOT trigger a lazy @font-face download (the Noto Music font is

@@ -7,6 +7,7 @@ import { syncEyeButton, updateZonesLabel, synthNoteForPixel } from './model.js';
 import { midiNoteNameHtml } from '../core/utils.js';
 import { configure as configureHistory, scheduleCapture } from './history.js';
 import { registerEscape } from '../core/shortcuts.js';
+import { invalidateHighlight } from './highlight.js';
 
 // Synth zone editing and persistence: adding/removing selection
 // rectangles, the manual silences (rests), and the commands that push
@@ -128,6 +129,7 @@ export function sendSynthMuteZones(id) {
     appEvents.emit('session-dirty');
     invoke('set_synth_mute_zones', { id, zones: hi.muteZones })
         .catch(err => console.error('Error in set_synth_mute_zones:', err));
+    invalidateHighlight(id); // silenced pixels are painted neutral
     scheduleCapture(); // record an undo step (coalesced with the zones push)
 }
 
@@ -151,6 +153,7 @@ export function sendSynthNoteRanges(id, el) {
         .map(read);
     invoke('set_synth_note_ranges', { id, mono, voices })
         .catch(err => console.error('Error in set_synth_note_ranges:', err));
+    invalidateHighlight(id); // the highlighted notes follow the ranges
 }
 
 // Sends the enabled note lengths ("whole", "half", "quarter", "eighth",
@@ -160,6 +163,7 @@ export function sendSynthNoteLengths(id, el) {
         .map(btn => btn.dataset.length);
     invoke('set_synth_note_lengths', { id, lengths })
         .catch(err => console.error('Error in set_synth_note_lengths:', err));
+    invalidateHighlight(id); // the highlighted durations follow the lengths
 }
 
 // Viewer overlay drawing: the zone highlights, the playhead cursors and

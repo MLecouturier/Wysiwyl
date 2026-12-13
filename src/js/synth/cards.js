@@ -33,6 +33,10 @@ import {
 import {
     normalizePattern, withEnabled, canAddSection, canRemoveSection, toggleStep,
 } from './play-pattern.js';
+import {
+    wireHighlightButton, onSynthActivated, onSynthRemoved, rekeyHighlights,
+    invalidateHighlight,
+} from './highlight.js';
 import { startZonePicking, cancelZonePicking, setWandAdjacent, isZoneMode, isZonePickingId, remapZonePickIds } from './selection.js';
 import { toggleGridNoteInfo, cancelGridNoteInfo, gridNoteState } from './selection.js';
 import { resetHistory } from './history.js';
@@ -264,6 +268,9 @@ export function setActiveSynth(id) {
     });
     document.querySelectorAll('.synth-menu').forEach(m => m.classList.add('hidden'));
     document.querySelectorAll('.synth-color-picker').forEach(p => p.classList.add('hidden'));
+    // Only the expanded card may carry a highlight: every other synth's
+    // button goes back to Off with the context switch.
+    onSynthActivated(targetId);
     cancelTransientTools();
     // The hue ruler's octave names are fitted against the laid-out width: a
     // collapsed card has none, so the ruler built while it was folded is
@@ -927,6 +934,11 @@ export function createSynthElement(id, cfg = null) {
         }
     });
 
+    // ---- Highlight: what this synth will play, painted over the image ----
+    // Off -> Note -> Rhythm -> Off (see synth/highlight.js). The state is
+    // purely visual: not saved with the session and not sent to the mirror.
+    wireHighlightButton(el);
+
     // LFO modulation target: the channel volume can be driven by an image LFO.
     // The effective value is pushed to the backend by the LFO loop; the target
     // key follows the synth id renumbering (see renumberSynthIds). The amplitude
@@ -1086,6 +1098,7 @@ export function createSynthElement(id, cfg = null) {
                 await invoke('set_synth_mode', { id, mode: newMode });
                 setSynthMode(el, newMode);
                 updateNoteRangeInfo(id);
+                invalidateHighlight(id);
             } catch (err) {
                 console.error('Error in set_synth_mode:', err);
             }
@@ -1102,6 +1115,7 @@ export function createSynthElement(id, cfg = null) {
         updateHueRuler(el);
         invoke('set_synth_hue_shift', { id, hueShift })
             .catch(err => console.error('Error in set_synth_hue_shift:', err));
+        invalidateHighlight(id);
     });
 
     // ---- Monophonic hue -> note mapping: linear / sectors low->high /
@@ -1114,6 +1128,7 @@ export function createSynthElement(id, cfg = null) {
             updateHueRuler(el);
             invoke('set_synth_note_mapping', { id, mapping })
                 .catch(err => console.error('Error in set_synth_note_mapping:', err));
+            invalidateHighlight(id);
         });
     });
 
@@ -1126,10 +1141,16 @@ export function createSynthElement(id, cfg = null) {
         ghost: el.querySelector('.synth-hue-section .lfo-ghost'),
         // The hue is a circle: the modulation wraps around 0°/360°.
         wrap: true,
-        apply: (value) => invoke('set_synth_hue_shift', {
-            id: Number(el.dataset.synthId),
-            hueShift: Math.round(value),
-        }).catch(err => console.error('Error in set_synth_hue_shift:', err)),
+        apply: (value) => {
+            const pushed = invoke('set_synth_hue_shift', {
+                id: Number(el.dataset.synthId),
+                hueShift: Math.round(value),
+            }).catch(err => console.error('Error in set_synth_hue_shift:', err));
+            // The highlighted notes follow the modulation too (dropped when
+            // another synth carries the picture).
+            invalidateHighlight(Number(el.dataset.synthId));
+            return pushed;
+        },
         label: () => {
             const name = el.querySelector('.synth-title-label')?.textContent?.trim() || '';
             const title = t('synth.hueShift');
@@ -1180,6 +1201,7 @@ export function createSynthElement(id, cfg = null) {
             .catch(err => console.error('Error in set_synth_scale:', err));
         updateHueRuler(el);
         updateNoteRangeInfo(id);
+        invalidateHighlight(id);
     };
     scaleSelects.forEach(sel => sel.addEventListener('change', () => {
         const index = sel.selectedIndex;
@@ -1221,6 +1243,7 @@ export function createSynthElement(id, cfg = null) {
         invoke('set_synth_note_length_reversed', { id, reversed })
             .catch(err => console.error('Error in set_synth_note_length_reversed:', err));
         updateZonesLabel(id);
+        invalidateHighlight(id);
     });
     // Ternary division (triplets): the enabled lengths are reinterpreted
     // as 3-in-the-time-of-2. Inactive = binary (nominal values).
@@ -1231,6 +1254,7 @@ export function createSynthElement(id, cfg = null) {
         invoke('set_synth_note_length_ternary', { id, ternary })
             .catch(err => console.error('Error in set_synth_note_length_ternary:', err));
         updateZonesLabel(id);
+        invalidateHighlight(id);
     });
 
     // ---- Note articulation: sustained vs pizzicato ----
@@ -1319,6 +1343,7 @@ export function createSynthElement(id, cfg = null) {
             toggleBtn.classList.toggle('active', enabled);
             invoke('set_synth_channel_enabled', { id, channelIndex, enabled })
                 .catch(err => console.error('Error in set_synth_channel_enabled:', err));
+            invalidateHighlight(id);
         });
 
         // Visual preview of the hovered channel, overlaid on the image
@@ -2039,6 +2064,10 @@ export async function renumberSynthIds() {
     // position). The scenes module re-keys its id lists from this order.
     appEvents.emit('synth-ids-renumbered', { order });
 
+    // The highlight follows the ids too (its button reads the id from the
+    // card, which is up to date at this point).
+    rekeyHighlights(order);
+
     // Ids changed: any stored history would target stale ids, so start over
     resetHistory();
 
@@ -2108,6 +2137,7 @@ async function onSynthRemoveClick(id, el) {
     // the note of a detached card and leave the overlay interactive.
     if (gridNoteState.id === id) cancelGridNoteInfo();
 
+    onSynthRemoved(id); // drops its highlight, if it had one
     eraseSynthCursor(id);
     // The dropped display number only cleans the map: the number itself
     // stays retired (the backend counter never reuses it)

@@ -2,6 +2,7 @@ pub mod config;
 pub mod error;
 pub mod fsutil;
 pub mod gate;
+pub mod highlight;
 pub mod image_processing;
 pub mod locks;
 pub mod metronome;
@@ -86,6 +87,8 @@ pub fn run() {
             image_processing::apply_image_transform,
             image_processing::apply_image_adjustments,
             image_processing::mirror_grid,
+            // --- Synth highlight (highlight.rs) ---
+            highlight::get_synth_highlight_buffer,
             // --- Sessions (session.rs) ---
             session::save_session,
             // --- Open a file (open.rs) ---

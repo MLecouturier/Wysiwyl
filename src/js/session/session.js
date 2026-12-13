@@ -31,7 +31,7 @@ const NON_SAVED_CONTAINERS = '#transform-panel, #crop-bar, #metronome, #language
 // the zones are sent to the backend).
 const NON_SAVED_SYNTH_BUTTONS = [
     '.synth-play', '.synth-rewind', '.synth-step-forward',
-    '.synth-eye-btn', '.synth-toggle-menu',
+    '.synth-eye-btn', '.synth-toggle-menu', '.synth-zones-title',
     '.synth-add-zone-btn', '.synth-lasso-add-zone-btn',
     '.synth-magic-wand-add-zone-btn', '.synth-remove',
     '.synth-color-disc', '.synth-color-picker', '.synth-menu',

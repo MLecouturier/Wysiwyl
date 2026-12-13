@@ -57,10 +57,16 @@
             </div>
         </div>
 
-        <!-- 2. Sélection : zones de l'image lues par le synthé -->
+        <!-- 2. Sélection : zones de l'image lues par le synthé. Le titre est
+             aussi le contrôle du surlignage : un clic cycle Off → Note →
+             Rythme (voir js/synth/highlight.js, qui porte l'état, l'appel
+             au backend et le canvas). -->
         <div class="synth-section synth-zones bg-dark">
             <div class="synth-section-header">
-                <span class="synth-section-title" data-i18n="synth.zonesLabel"></span>
+                <button type="button" class="synth-section-title synth-zones-title" data-i18n-title="synth.highlightOff" aria-pressed="false">
+                    <span data-i18n="synth.zonesLabel"></span>
+                    <span class="material-symbols-outlined" aria-hidden="true">palette</span>
+                </button>
                 <button class="synth-select-all-btn icon-btn" data-i18n-title="synth.selectAllZones" data-i18n-aria-label="synth.selectAllZones">
                     <span class="material-symbols-outlined" aria-hidden="true">select_all</span>
                 </button>

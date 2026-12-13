@@ -168,7 +168,9 @@ pub struct MetronomeSync {
 }
 
 /// Computes the perceived brightness of an RGBA pixel (Rec.601 formula), 0.0–255.0.
-fn pixel_luma(r: u8, g: u8, b: u8) -> f32 {
+/// Also used by the highlight visualization (`highlight.rs`), which must
+/// paint each pixel with the duration the engine will derive from it.
+pub(crate) fn pixel_luma(r: u8, g: u8, b: u8) -> f32 {
     0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32
 }
 
@@ -176,7 +178,9 @@ fn pixel_luma(r: u8, g: u8, b: u8) -> f32 {
 /// An achromatic pixel (pure gray, r=g=b — so black and white too) has no hue
 /// at all: `None` says so instead of pretending it is red, which would make a
 /// grayscale image repeat the lowest note forever (see `mono_note_for`).
-fn pixel_hue(r: u8, g: u8, b: u8) -> Option<f32> {
+/// Also used by the highlight visualization (`highlight.rs`), so the colors it
+/// paints and the notes the engine plays come from the same hue.
+pub(crate) fn pixel_hue(r: u8, g: u8, b: u8) -> Option<f32> {
     let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
@@ -209,7 +213,7 @@ fn channel_to_midi_note(value: u8) -> u8 {
 
 /// Maps a brightness value (0–255) to a MIDI level 0–127 (used for the
 /// brightness→note-length mapping, independently of the note played).
-fn luma_to_level(luma: f32) -> u8 {
+pub(crate) fn luma_to_level(luma: f32) -> u8 {
     ((luma / 255.0) * 127.0).round() as u8
 }
 
@@ -458,12 +462,16 @@ fn plan_monophonic(
     manual_mute: bool,
 ) -> ArticulationPlan {
     let hue = pixel_hue(r, g, b);
-    let raw_note = hue_to_midi_note(shifted_hue_degrees(synth, hue));
+    let raw_note = hue_to_midi_note(shifted_hue_degrees(&synth.config, hue));
     // Rescale the hue proportionally across the enabled MIDI range filters
     // (the historical mapping), or use the sector mapping: both end with the
     // synth's scale quantization when it is not chromatic.
-    let effective_note =
-        mono_note_for(synth, hue, note_range_bounds, &synth.config.mono_note_range);
+    let effective_note = mono_note_for(
+        &synth.config,
+        hue,
+        note_range_bounds,
+        &synth.config.mono_note_range,
+    );
 
     let in_range = !manual_mute;
 
@@ -541,7 +549,7 @@ fn plan_polyphonic(
     let mut desired = [None; 3];
     for (i, &value) in channel_values.iter().enumerate() {
         notes[i] = effective_note_for(
-            synth,
+            &synth.config,
             value as f32 / 255.0,
             note_range_bounds,
             &synth.config.voice_note_ranges[i],
@@ -1479,7 +1487,7 @@ fn step_synth_once(
     let note_length = if synth.config.note_lengths.is_empty() {
         None
     } else {
-        Some(pick_note_length(synth, brightness_level))
+        Some(pick_note_length(&synth.config, brightness_level))
     };
 
     // User-configurable note-range bounds (bass, medium, treble) and the
@@ -1767,30 +1775,44 @@ fn length_beats(length: NoteLength, ternary: bool) -> f64 {
 /// bands as enabled lengths. By default the darkest band gets the
 /// shortest length and the brightest the longest; `note_length_reversed`
 /// flips the direction.
-fn pick_note_length(synth: &Synth, brightness_level: u8) -> f64 {
+///
+/// The highlight visualization calls this very function (`highlight.rs`), so
+/// the duration it shows is exactly the one the pixel will be played with.
+pub(crate) fn pick_note_length(config: &SynthConfig, brightness_level: u8) -> f64 {
+    length_beats(
+        pick_note_length_kind(config, brightness_level),
+        config.note_length_ternary,
+    )
+}
+
+/// The enabled note length `pick_note_length` selects for a brightness level.
+/// Split out so the rhythm highlight can name the chosen duration (its grey
+/// level is the *base* length, before the ternary factor), while playback
+/// keeps working on the beats it turns into.
+pub(crate) fn pick_note_length_kind(config: &SynthConfig, brightness_level: u8) -> NoteLength {
     // At most five lengths are offered (`NoteLength` has five variants and
     // the list is deduplicated): a stack array keeps this allocation free,
     // and it runs once per played pixel.
-    let mut lengths = [0.0f64; 5];
+    let mut lengths = [(NoteLength::Quarter, 0.0f64); 5];
     let mut n = 0;
-    for &length in &synth.config.note_lengths {
+    for &length in &config.note_lengths {
         if n == lengths.len() {
             break;
         }
-        lengths[n] = length_beats(length, synth.config.note_length_ternary);
+        lengths[n] = (length, length_beats(length, config.note_length_ternary));
         n += 1;
     }
     if n == 0 {
-        return 1.0; // defensive: sanitized lists are never empty
+        return NoteLength::Quarter; // defensive: sanitized lists are never empty
     }
     let lengths = &mut lengths[..n];
-    if synth.config.note_length_reversed {
-        lengths.sort_by(|a, b| b.partial_cmp(a).unwrap());
+    if config.note_length_reversed {
+        lengths.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
     } else {
-        lengths.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        lengths.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
     }
     let idx = (brightness_level as usize * n / 128).min(n - 1);
-    lengths[idx]
+    lengths[idx].0
 }
 
 /// Wakes per beat unit of a signature (the denominator note): a quarter
@@ -1877,13 +1899,13 @@ fn apply_accent(velocity: u8, percent: u8) -> u8 {
 /// must not touch the allocator there. An empty union means no sub-range is
 /// enabled (the full 0–127 range is used).
 #[derive(Clone, Copy, Default)]
-struct NoteRanges {
+pub(crate) struct NoteRanges {
     ranges: [(u8, u8); 3],
     len: usize,
 }
 
 impl NoteRanges {
-    fn new(bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Self {
+    pub(crate) fn new(bounds: &[(u8, u8); 3], toggles: &[bool; 3]) -> Self {
         // Insertion sort of the enabled sub-ranges (three items at most)
         let mut sorted = [(0u8, 0u8); 3];
         let mut sorted_len = 0;
@@ -1967,12 +1989,12 @@ fn rescale_into_range(normalized: f32, ranges: &NoteRanges) -> u8 {
 /// Allocation free: it scans outwards from the note inside each range (a scale
 /// has at least one degree, so 12 semitones always reach one) instead of
 /// materializing the allowed set.
-fn snap_to_scale(synth: &Synth, note: u8, ranges: &NoteRanges) -> u8 {
+fn snap_to_scale(config: &SynthConfig, note: u8, ranges: &NoteRanges) -> u8 {
     /// Semitones to scan on each side: a scale holds at least one degree, so
     /// twelve consecutive semitones always reach one.
     const OCTAVE: usize = 12;
-    let root = synth.config.scale_root as i16;
-    let intervals = &synth.config.scale.notes;
+    let root = config.scale_root as i16;
+    let intervals = &config.scale.notes;
     let allowed = |n: i16| intervals.contains(&((n - root).rem_euclid(12) as u8));
 
     // A single full range when no sub-range is enabled (the linear mapping).
@@ -2025,18 +2047,20 @@ fn snap_to_scale(synth: &Synth, note: u8, ranges: &NoteRanges) -> u8 {
 /// hue/channel value across the enabled note-range sub-ranges, then
 /// quantizes the result to the synth's scale (no-op when the scale holds
 /// all twelve semitones — the historical behavior, every semitone allowed).
-fn effective_note_for(
-    synth: &Synth,
+/// Also the vocal point of the "note" highlight (`highlight.rs`), which must
+/// show the note the engine will play for a pixel.
+pub(crate) fn effective_note_for(
+    config: &SynthConfig,
     normalized: f32,
     bounds: &[(u8, u8); 3],
     toggles: &[bool; 3],
 ) -> u8 {
     let ranges = NoteRanges::new(bounds, toggles);
     let note = rescale_into_range(normalized, &ranges);
-    if synth.config.scale.is_chromatic() {
+    if config.scale.is_chromatic() {
         note
     } else {
-        snap_to_scale(synth, note, &ranges)
+        snap_to_scale(config, note, &ranges)
     }
 }
 
@@ -2056,13 +2080,13 @@ pub(crate) struct HueSector {
 /// (`scale.notes + root`, modulo 12). A sanitized scale never holds more than
 /// twelve notes; a defensively truncated one simply spans fewer sectors.
 #[derive(Clone, Copy)]
-struct HueSectors {
+pub(crate) struct HueSectors {
     items: [HueSector; 12],
     len: usize,
 }
 
 impl HueSectors {
-    fn new(scale: &Scale, root: u8) -> Self {
+    pub(crate) fn new(scale: &Scale, root: u8) -> Self {
         let filled = HueSector {
             pitch_class: 0,
             start: 0.0,
@@ -2083,11 +2107,10 @@ impl HueSectors {
         Self { items, len: count }
     }
 
-    fn as_slice(&self) -> &[HueSector] {
+    pub(crate) fn as_slice(&self) -> &[HueSector] {
         &self.items[..self.len]
     }
 }
-
 /// Locates a shifted hue on the sector ruler: returns the sector index and
 /// the relative position `p` in `[0, 1[` inside it. 360° folds back to 0°.
 fn sector_position(hue: f64, sectors: &[HueSector]) -> Option<(usize, f64)> {
@@ -2111,12 +2134,12 @@ fn sector_position(hue: f64, sectors: &[HueSector]) -> Option<(usize, f64)> {
 
 /// Highest number of times one pitch class occurs in the MIDI range (every
 /// twelfth note from 0 to 127): the sector mapping keeps them in a stack array.
-const MAX_CLASS_PITCHES: usize = 11;
+pub(crate) const MAX_CLASS_PITCHES: usize = 11;
 
 /// Every MIDI pitch of one class within the merged enabled ranges, ascending,
 /// written into a stack buffer (see [`MAX_CLASS_PITCHES`]).
 /// No filter enabled = full 0–127, like the linear mapping.
-fn pitches_of_class(pc: u8, ranges: &NoteRanges) -> ([u8; MAX_CLASS_PITCHES], usize) {
+pub(crate) fn pitches_of_class(pc: u8, ranges: &NoteRanges) -> ([u8; MAX_CLASS_PITCHES], usize) {
     let mut out = [0u8; MAX_CLASS_PITCHES];
     let mut len = 0;
     const FULL: [(u8, u8); 1] = [(0, 127)];
@@ -2143,20 +2166,20 @@ fn pitches_of_class(pc: u8, ranges: &NoteRanges) -> ([u8; MAX_CLASS_PITCHES], us
 /// K = 0 (the pitch class has no occurrence in range) falls back to the
 /// linear mapping for the same hue, i.e. the nearest allowed pitch.
 fn sector_note_for(
-    synth: &Synth,
+    config: &SynthConfig,
     shifted_hue: f32,
     bounds: &[(u8, u8); 3],
     toggles: &[bool; 3],
     descending: bool,
 ) -> u8 {
-    let sectors = HueSectors::new(&synth.config.scale, synth.config.scale_root);
+    let sectors = HueSectors::new(&config.scale, config.scale_root);
     let Some((index, p)) = sector_position(shifted_hue as f64, sectors.as_slice()) else {
-        return effective_note_for(synth, shifted_hue / 360.0, bounds, toggles);
+        return effective_note_for(config, shifted_hue / 360.0, bounds, toggles);
     };
     let ranges = NoteRanges::new(bounds, toggles);
     let (pitches, k) = pitches_of_class(sectors.as_slice()[index].pitch_class, &ranges);
     if k == 0 {
-        return effective_note_for(synth, shifted_hue / 360.0, bounds, toggles);
+        return effective_note_for(config, shifted_hue / 360.0, bounds, toggles);
     }
     let rank = ((p * k as f64).floor() as usize).min(k - 1);
     if descending {
@@ -2170,30 +2193,31 @@ fn sector_note_for(
 /// An achromatic pixel has no hue, and a mapping needs one: it is placed in the
 /// middle of the circle, i.e. in the middle of the tessitura, so a grayscale
 /// image plays a mid-range note instead of repeating the lowest one.
-fn shifted_hue_degrees(synth: &Synth, hue: Option<f32>) -> f32 {
+pub(crate) fn shifted_hue_degrees(config: &SynthConfig, hue: Option<f32>) -> f32 {
     let hue = hue.unwrap_or(ACHROMATIC_HUE);
-    (hue + synth.config.hue_shift as f32) % 360.0
+    (hue + config.hue_shift as f32) % 360.0
 }
 
 /// Hue given to a pixel that has none (see [`shifted_hue_degrees`]).
 const ACHROMATIC_HUE: f32 = 180.0;
 
 /// Monophonic pitch of a raw pixel hue: applies the hue shift, then the
-/// configured mapping (linear by default).
-fn mono_note_for(
-    synth: &Synth,
+/// configured mapping (linear by default). Also the monophonic half of the
+/// "note" highlight (`highlight.rs`), which must show what the engine plays.
+pub(crate) fn mono_note_for(
+    config: &SynthConfig,
     hue: Option<f32>,
     bounds: &[(u8, u8); 3],
     toggles: &[bool; 3],
 ) -> u8 {
-    let shifted_hue = shifted_hue_degrees(synth, hue);
-    match synth.config.note_mapping {
-        NoteMapping::Linear => effective_note_for(synth, shifted_hue / 360.0, bounds, toggles),
+    let shifted_hue = shifted_hue_degrees(config, hue);
+    match config.note_mapping {
+        NoteMapping::Linear => effective_note_for(config, shifted_hue / 360.0, bounds, toggles),
         NoteMapping::SectorsAscending => {
-            sector_note_for(synth, shifted_hue, bounds, toggles, false)
+            sector_note_for(config, shifted_hue, bounds, toggles, false)
         }
         NoteMapping::SectorsDescending => {
-            sector_note_for(synth, shifted_hue, bounds, toggles, true)
+            sector_note_for(config, shifted_hue, bounds, toggles, true)
         }
     }
 }
@@ -4068,7 +4092,7 @@ mod tests {
                         let ranges = NoteRanges::new(bounds, toggles);
                         for note in 0..=127u8 {
                             assert_eq!(
-                                snap_to_scale(&synth, note, &ranges),
+                                snap_to_scale(&synth.config, note, &ranges),
                                 snap_to_allowed(note, &allowed),
                                 "{scale_id} root {root} bounds {bounds:?} \
                                  toggles {toggles:?} note {note}"
@@ -4120,7 +4144,7 @@ mod tests {
         // decreases as the hue rises (snapping to a sorted set is monotonic)
         let synth = scaled_synth(builtin("majorPentatonic"), 0);
         let notes: Vec<u8> = (0..=200)
-            .map(|i| effective_note_for(&synth, i as f32 / 200.0, &BOUNDS, &[false; 3]))
+            .map(|i| effective_note_for(&synth.config, i as f32 / 200.0, &BOUNDS, &[false; 3]))
             .collect();
         for w in notes.windows(2) {
             assert!(w[1] >= w[0], "expected a monotonic rise, got {w:?}");
@@ -4139,7 +4163,7 @@ mod tests {
         for i in 0..=100 {
             let normalized = i as f32 / 100.0;
             assert_eq!(
-                effective_note_for(&synth, normalized, &BOUNDS, &toggles),
+                effective_note_for(&synth.config, normalized, &BOUNDS, &toggles),
                 rescale_into_range(normalized, &NoteRanges::new(&BOUNDS, &toggles)),
             );
         }
@@ -4161,18 +4185,21 @@ mod tests {
         let toggles = [false; 3];
         // Grey = the middle of the hue circle, whatever the hue shift
         assert_eq!(
-            mono_note_for(&synth, None, &BOUNDS, &toggles),
-            mono_note_for(&synth, Some(ACHROMATIC_HUE), &BOUNDS, &toggles)
+            mono_note_for(&synth.config, None, &BOUNDS, &toggles),
+            mono_note_for(&synth.config, Some(ACHROMATIC_HUE), &BOUNDS, &toggles)
         );
         // ...which sits in the middle of the tessitura, far above the lowest
         // note a grayscale image used to repeat
-        let grey = mono_note_for(&synth, None, &BOUNDS, &toggles);
-        let lowest = mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles);
+        let grey = mono_note_for(&synth.config, None, &BOUNDS, &toggles);
+        let lowest = mono_note_for(&synth.config, Some(0.0), &BOUNDS, &toggles);
         assert!(grey > lowest + 24, "grey {grey} vs lowest {lowest}");
         assert!((56..=72).contains(&grey), "grey landed on {grey}");
 
         // The raw note reported for the UI is the middle one too
-        assert_eq!(hue_to_midi_note(shifted_hue_degrees(&synth, None)), 64);
+        assert_eq!(
+            hue_to_midi_note(shifted_hue_degrees(&synth.config, None)),
+            64
+        );
     }
 
     /// The relative velocity mapping must never produce the inaudible velocity
@@ -4235,7 +4262,7 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         for sector in sectors {
             let hue = ((sector.start + sector.end) / 2.0) as f32;
-            let note = mono_note_for(&synth, Some(hue), &BOUNDS, &[false; 3]);
+            let note = mono_note_for(&synth.config, Some(hue), &BOUNDS, &[false; 3]);
             assert_eq!(note % 12, sector.pitch_class, "sector centre {hue}°");
         }
 
@@ -4256,16 +4283,25 @@ mod tests {
         // highest octave as the hue rises.
         for i in 0..=299 {
             let hue = i as f32 / 10.0;
-            let note = mono_note_for(&synth, Some(hue), &BOUNDS, &toggles);
+            let note = mono_note_for(&synth.config, Some(hue), &BOUNDS, &toggles);
             assert_eq!(note % 12, 0, "hue {hue} must stay on C");
         }
-        assert_eq!(mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles), 0);
-        assert_eq!(mono_note_for(&synth, Some(15.0), &BOUNDS, &toggles), 60);
-        assert_eq!(mono_note_for(&synth, Some(29.9), &BOUNDS, &toggles), 120);
+        assert_eq!(
+            mono_note_for(&synth.config, Some(0.0), &BOUNDS, &toggles),
+            0
+        );
+        assert_eq!(
+            mono_note_for(&synth.config, Some(15.0), &BOUNDS, &toggles),
+            60
+        );
+        assert_eq!(
+            mono_note_for(&synth.config, Some(29.9), &BOUNDS, &toggles),
+            120
+        );
 
         // Octaves are monotonic inside the sector.
         let notes: Vec<u8> = (0..=299)
-            .map(|i| mono_note_for(&synth, Some(i as f32 / 10.0), &BOUNDS, &toggles))
+            .map(|i| mono_note_for(&synth.config, Some(i as f32 / 10.0), &BOUNDS, &toggles))
             .collect();
         for pair in notes.windows(2) {
             assert!(pair[1] >= pair[0], "octaves must ascend: {pair:?}");
@@ -4278,9 +4314,18 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsDescending;
         let toggles = [false; 3];
 
-        assert_eq!(mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles), 120);
-        assert_eq!(mono_note_for(&synth, Some(15.0), &BOUNDS, &toggles), 60);
-        assert_eq!(mono_note_for(&synth, Some(29.9), &BOUNDS, &toggles), 0);
+        assert_eq!(
+            mono_note_for(&synth.config, Some(0.0), &BOUNDS, &toggles),
+            120
+        );
+        assert_eq!(
+            mono_note_for(&synth.config, Some(15.0), &BOUNDS, &toggles),
+            60
+        );
+        assert_eq!(
+            mono_note_for(&synth.config, Some(29.9), &BOUNDS, &toggles),
+            0
+        );
     }
 
     #[test]
@@ -4291,18 +4336,30 @@ mod tests {
         let toggles = [true, false, false];
         let mut synth = scaled_synth(builtin("chromatic"), 0);
         synth.config.note_mapping = NoteMapping::SectorsAscending;
-        assert_eq!(mono_note_for(&synth, Some(0.0), &bounds, &toggles), 24);
-        assert_eq!(mono_note_for(&synth, Some(29.9), &bounds, &toggles), 24);
+        assert_eq!(
+            mono_note_for(&synth.config, Some(0.0), &bounds, &toggles),
+            24
+        );
+        assert_eq!(
+            mono_note_for(&synth.config, Some(29.9), &bounds, &toggles),
+            24
+        );
         synth.config.note_mapping = NoteMapping::SectorsDescending;
-        assert_eq!(mono_note_for(&synth, Some(0.0), &bounds, &toggles), 24);
-        assert_eq!(mono_note_for(&synth, Some(29.9), &bounds, &toggles), 24);
+        assert_eq!(
+            mono_note_for(&synth.config, Some(0.0), &bounds, &toggles),
+            24
+        );
+        assert_eq!(
+            mono_note_for(&synth.config, Some(29.9), &bounds, &toggles),
+            24
+        );
 
         // 45° is in the C# sector, absent from the range: same result as the
         // linear mapping for that hue (the nearest allowed pitch).
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         assert_eq!(
-            mono_note_for(&synth, Some(45.0), &bounds, &toggles),
-            effective_note_for(&synth, 45.0 / 360.0, &bounds, &toggles),
+            mono_note_for(&synth.config, Some(45.0), &bounds, &toggles),
+            effective_note_for(&synth.config, 45.0 / 360.0, &bounds, &toggles),
         );
     }
 
@@ -4312,13 +4369,16 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         let toggles = [false; 3];
         assert_eq!(
-            mono_note_for(&synth, Some(360.0), &BOUNDS, &toggles),
-            mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles),
+            mono_note_for(&synth.config, Some(360.0), &BOUNDS, &toggles),
+            mono_note_for(&synth.config, Some(0.0), &BOUNDS, &toggles),
         );
 
         // A 30° shift moves a red pixel into the C# sector.
         synth.config.hue_shift = 30;
-        assert_eq!(mono_note_for(&synth, Some(0.0), &BOUNDS, &toggles) % 12, 1);
+        assert_eq!(
+            mono_note_for(&synth.config, Some(0.0), &BOUNDS, &toggles) % 12,
+            1
+        );
     }
 
     #[test]
@@ -4328,8 +4388,8 @@ mod tests {
         let toggles = [true, false, true];
         for hue in [0.0, 15.0, 180.0, 359.0] {
             assert_eq!(
-                mono_note_for(&synth, Some(hue), &BOUNDS, &toggles),
-                effective_note_for(&synth, hue / 360.0, &BOUNDS, &toggles),
+                mono_note_for(&synth.config, Some(hue), &BOUNDS, &toggles),
+                effective_note_for(&synth.config, hue / 360.0, &BOUNDS, &toggles),
             );
         }
     }
@@ -4340,7 +4400,7 @@ mod tests {
         synth.config.note_mapping = NoteMapping::SectorsAscending;
         let toggles = [true, false, false]; // bass only: 21–47
         for i in 0..360 {
-            let note = mono_note_for(&synth, Some(i as f32), &BOUNDS, &toggles);
+            let note = mono_note_for(&synth.config, Some(i as f32), &BOUNDS, &toggles);
             assert!((21..=47).contains(&note), "out of range: {note}");
             let rel = (note as i16 - 9).rem_euclid(12) as u8;
             assert!(

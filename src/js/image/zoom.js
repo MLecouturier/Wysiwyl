@@ -21,6 +21,7 @@ const viewerEl      = document.querySelector('#image-viewer');
 const pixelOverlay  = document.querySelector('#pixel-overlay');
 const preview       = document.querySelector('#preview');
 const previewCanvas = document.querySelector('#processed-preview');
+const highlightCanvas = document.querySelector('#note-highlight-overlay');
 
 // Wheel sensitivity: exponential so a notch and a continuous trackpad
 // scroll feel proportionate (see audio/stepper.js for the same device).
@@ -58,9 +59,10 @@ export function isSpacePanModifier() {
 }
 
 // ---------- Surfaces ----------
-// Sizes the two image surfaces to the zoom-aware layout rect of the
-// currently displayed pixels (the transform preview while it is up).
-// The overlays are not touched here: they stay full-viewer.
+// Sizes the image surfaces to the zoom-aware layout rect of the currently
+// displayed pixels (the transform preview while it is up). The highlight
+// canvas is a surface too (a grid-resolution picture painted over the image);
+// the overlays are not touched here: they stay full-viewer.
 export function syncViewerSurfaces() {
     if (!viewer.hasImage) return;
     const pixels = viewer.transformPreviewPixels ?? viewer.processedPixels;
@@ -71,7 +73,7 @@ export function syncViewerSurfaces() {
         viewer.zoom, viewer.zoomCenterX, viewer.zoomCenterY,
     );
     if (!layout) return;
-    for (const el of [preview, previewCanvas]) {
+    for (const el of [preview, previewCanvas, highlightCanvas]) {
         if (!el) continue;
         el.style.left = `${layout.offsetX}px`;
         el.style.top = `${layout.offsetY}px`;

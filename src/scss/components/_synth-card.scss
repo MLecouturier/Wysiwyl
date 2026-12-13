@@ -272,6 +272,43 @@ $synth-title-width: 16rem;
     letter-spacing: .03em;
 }
 
+// The Zones title is also the highlight control (Off -> Note -> Rhythm, see
+// js/synth/highlight.js): a real button dressed as a section title, with the
+// state's glyph next to the label. Its typography stays the shared one, so
+// the other sections are untouched; the glyph is always there (dimmed when
+// off) so the control is visible without a dedicated button eating the row's
+// width, which the selection readouts need.
+.synth-section-title.synth-zones-title {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    line-height: inherit;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    transition: color $transition-fast;
+
+    &:hover { color: $color-text-primary; }
+
+    .material-symbols-outlined {
+        font-size: 1rem;
+        opacity: .55;
+        transition: opacity $transition-fast;
+    }
+
+    &.active {
+        color: $color-accent;
+
+        &:hover { color: $color-accent-hover; }
+
+        .material-symbols-outlined { opacity: 1; }
+    }
+}
+
 // Small muted readouts: section values and the info section's lines
 .synth-section-value,
 .synth-pixel-info,
@@ -282,8 +319,8 @@ $synth-title-width: 16rem;
 }
 
 .synth-section-value { 
-    min-width: 4rem; 
-    max-width: 4.8rem;
+    min-width: 3.5rem; 
+    max-width: 3.5rem;
     flex-grow: 1;
 }
 .synth-pixel-info { white-space: pre-line; }
