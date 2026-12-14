@@ -28,10 +28,12 @@ const NON_SAVED_CONTAINERS = '#transform-panel, #crop-bar, #metronome, #language
 // Saved-state buttons inside the synth cards emit clicks, not input/change
 // events. The transport and other non-saved actions are excluded; the
 // mode-arming zone tools are too (the actual zone commit is marked where
-// the zones are sent to the backend).
+// the zones are sent to the backend), as are the two section titles that are
+// controls (Zones highlight, Scale hover-note).
 const NON_SAVED_SYNTH_BUTTONS = [
     '.synth-play', '.synth-rewind', '.synth-step-forward',
     '.synth-eye-btn', '.synth-toggle-menu', '.synth-zones-title',
+    '.synth-scale-title',
     '.synth-add-zone-btn', '.synth-lasso-add-zone-btn',
     '.synth-magic-wand-add-zone-btn', '.synth-remove',
     '.synth-color-disc', '.synth-color-picker', '.synth-menu',

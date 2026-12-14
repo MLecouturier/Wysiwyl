@@ -272,13 +272,14 @@ $synth-title-width: 16rem;
     letter-spacing: .03em;
 }
 
-// The Zones title is also the highlight control (Off -> Note -> Rhythm, see
-// js/synth/highlight.js): a real button dressed as a section title, with the
-// state's glyph next to the label. Its typography stays the shared one, so
-// the other sections are untouched; the glyph is always there (dimmed when
-// off) so the control is visible without a dedicated button eating the row's
-// width, which the selection readouts need.
-.synth-section-title.synth-zones-title {
+// Some section titles are also controls: the Zones title cycles the highlight
+// (Off -> Note -> Rhythm, see js/synth/highlight.js) and the Scale title
+// toggles the hover-note mode (see js/synth/selection.js). Both are real
+// buttons dressed as section titles, with the state's glyph next to the label.
+// Their typography stays the shared one, so the other sections are untouched;
+// the glyph is always there (dimmed when off) so the control is visible
+// without a dedicated button eating the row's width, which the readouts need.
+.synth-section-title.synth-section-title-toggle {
     display: inline-flex;
     align-items: center;
     gap: .25rem;

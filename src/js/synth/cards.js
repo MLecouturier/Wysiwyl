@@ -1214,8 +1214,9 @@ export function createSynthElement(id, cfg = null) {
     }));
 
     // ---- Hover-note preview: hovering the grid shows the note this synth
-    // would play for the pixel under the cursor (exclusive mode) ----
-    el.querySelector('.synth-grid-note-info').addEventListener('click', (e) => {
+    // would play for the pixel under the cursor (exclusive mode). The Scale
+    // title is the control, like the Zones title for the highlight. ----
+    el.querySelector('.synth-scale-title').addEventListener('click', (e) => {
         toggleGridNoteInfo(id, el, e.currentTarget);
     });
 

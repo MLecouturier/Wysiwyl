@@ -1801,7 +1801,7 @@ button.toggle-btn.active:hover {
   letter-spacing: 0.03em;
 }
 
-.synth-section-title.synth-zones-title {
+.synth-section-title.synth-section-title-toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -1815,21 +1815,21 @@ button.toggle-btn.active:hover {
   user-select: none;
   transition: color 0.2s ease;
 }
-.synth-section-title.synth-zones-title:hover {
+.synth-section-title.synth-section-title-toggle:hover {
   color: #e0e0e0;
 }
-.synth-section-title.synth-zones-title .material-symbols-outlined {
+.synth-section-title.synth-section-title-toggle .material-symbols-outlined {
   font-size: 1rem;
   opacity: 0.55;
   transition: opacity 0.2s ease;
 }
-.synth-section-title.synth-zones-title.active {
+.synth-section-title.synth-section-title-toggle.active {
   color: #3a7bd5;
 }
-.synth-section-title.synth-zones-title.active:hover {
+.synth-section-title.synth-section-title-toggle.active:hover {
   color: #2d5fa8;
 }
-.synth-section-title.synth-zones-title.active .material-symbols-outlined {
+.synth-section-title.synth-section-title-toggle.active .material-symbols-outlined {
   opacity: 1;
 }
 

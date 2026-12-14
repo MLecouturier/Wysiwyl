@@ -63,7 +63,7 @@
              au backend et le canvas). -->
         <div class="synth-section synth-zones bg-dark">
             <div class="synth-section-header">
-                <button type="button" class="synth-section-title synth-zones-title" data-i18n-title="synth.highlightOff" aria-pressed="false">
+                <button type="button" class="synth-section-title synth-section-title-toggle synth-zones-title" data-i18n-title="synth.highlightOff" aria-pressed="false">
                     <span data-i18n="synth.zonesLabel"></span>
                     <span class="material-symbols-outlined" aria-hidden="true">palette</span>
                 </button>
@@ -192,16 +192,18 @@
             </div>
         </div>
 
-        <!-- 5. Voix : gamme (globale) -->
+        <!-- 5. Voix : gamme (globale). Le titre est aussi le contrôle du
+             mode survol : un clic affiche ou masque la note que ce synthé
+             jouerait pour le pixel survolé (voir js/synth/selection.js,
+             qui porte l'état). -->
         <div class="synth-section synth-scale-section">
             <div class="synth-section-header">
-                <span class="synth-section-title" data-i18n="synth.scaleTitle"></span>
-                <select class="synth-scale" data-i18n-title="synth.scale" data-i18n-aria-label="synth.scale"></select>
-                <select class="synth-scale-root" data-i18n-title="synth.scaleRoot" data-i18n-aria-label="synth.scaleRoot"></select>
-                <div class="flex-fill"></div>
-                <button class="synth-grid-note-info icon-btn" type="button" data-i18n-title="synth.gridNoteInfo" aria-pressed="false">
+                <button type="button" class="synth-section-title synth-section-title-toggle synth-scale-title" data-i18n-title="synth.gridNoteInfo" aria-pressed="false">
+                    <span data-i18n="synth.scaleTitle"></span>
                     <span class="material-symbols-outlined" aria-hidden="true">contact_support</span>
                 </button>
+                <select class="synth-scale" data-i18n-title="synth.scale" data-i18n-aria-label="synth.scale"></select>
+                <select class="synth-scale-root" data-i18n-title="synth.scaleRoot" data-i18n-aria-label="synth.scaleRoot"></select>
             </div>
         </div>
 
