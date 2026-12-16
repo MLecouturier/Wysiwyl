@@ -7,7 +7,7 @@ import { syncEyeButton, updateZonesLabel, synthNoteForPixel } from './model.js';
 import { midiNoteNameHtml } from '../core/utils.js';
 import { configure as configureHistory, scheduleCapture } from './history.js';
 import { registerEscape } from '../core/shortcuts.js';
-import { invalidateHighlight } from './highlight.js';
+import { invalidateHighlight, refreshHighlightState } from './highlight.js';
 
 // Synth zone editing and persistence: adding/removing selection
 // rectangles, the manual silences (rests), and the commands that push
@@ -163,6 +163,8 @@ export function sendSynthNoteLengths(id, el) {
         .map(btn => btn.dataset.length);
     invoke('set_synth_note_lengths', { id, lengths })
         .catch(err => console.error('Error in set_synth_note_lengths:', err));
+    // A single length leaves no nuance to show: the rhythm picture is dropped.
+    refreshHighlightState(el);
     invalidateHighlight(id); // the highlighted durations follow the lengths
 }
 

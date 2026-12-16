@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    HIGHLIGHT_MODES, isHighlightMode, nextHighlightMode,
+    HIGHLIGHT_MODES, isHighlightMode, nextHighlightMode, isHighlightAvailable,
     highlightIcon, highlightTitleKey, createHighlightStore,
 } from '../src/js/synth/highlight-model.js';
 
@@ -21,6 +21,32 @@ test('the cycle is Off -> Note -> Rhythm -> Off', () => {
     assert.equal(isHighlightMode('note'), true);
     assert.equal(isHighlightMode('off'), true);
     assert.equal(isHighlightMode(undefined), false);
+});
+
+test('the rhythm picture is skipped when it would say nothing', () => {
+    // One note length at most, or the play pattern on: Off -> Note -> Off,
+    // and no state leads to the rhythm picture.
+    const context = { rhythm: false };
+    assert.equal(nextHighlightMode('off', context), 'note');
+    assert.equal(nextHighlightMode('note', context), 'off');
+    // A stale rhythm state (the card changed under it) restarts on Note
+    assert.equal(nextHighlightMode('rhythm', context), 'note');
+    for (const mode of HIGHLIGHT_MODES) {
+        assert.notEqual(nextHighlightMode(mode, context), 'rhythm');
+    }
+    // The full cycle is unchanged when the rhythm picture makes sense
+    assert.equal(nextHighlightMode('note', { rhythm: true }), 'rhythm');
+});
+
+test('a mode is available only when its context allows it', () => {
+    for (const mode of ['off', 'note']) {
+        assert.equal(isHighlightAvailable(mode), true);
+        assert.equal(isHighlightAvailable(mode, { rhythm: false }), true);
+    }
+    assert.equal(isHighlightAvailable('rhythm'), true);
+    assert.equal(isHighlightAvailable('rhythm', { rhythm: true }), true);
+    assert.equal(isHighlightAvailable('rhythm', { rhythm: false }), false);
+    assert.equal(isHighlightAvailable('nope', { rhythm: true }), false);
 });
 
 test('each state has its own glyph and tooltip key', () => {

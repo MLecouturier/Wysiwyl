@@ -35,7 +35,7 @@ import {
 } from './play-pattern.js';
 import {
     wireHighlightButton, onSynthActivated, onSynthRemoved, rekeyHighlights,
-    invalidateHighlight,
+    invalidateHighlight, refreshHighlightState,
 } from './highlight.js';
 import { startZonePicking, cancelZonePicking, setWandAdjacent, isZoneMode, isZonePickingId, remapZonePickIds } from './selection.js';
 import { toggleGridNoteInfo, cancelGridNoteInfo, gridNoteState } from './selection.js';
@@ -213,6 +213,9 @@ export function applyPlayPattern(el, pattern) {
     // still being built (not connected yet) — the creation path sets the
     // label once the zones are known.
     if (el.isConnected) updateZonesLabel(Number(el.dataset.synthId));
+    // The rhythm highlight maps the pixel durations, which the pattern no
+    // longer drives: it is dropped if it was on (a no-op otherwise).
+    refreshHighlightState(el);
 }
 
 // Highlights the pattern step just played (the backend sends its index in
@@ -587,6 +590,10 @@ export function applySynthConfig(el, cfg) {
     // Play pattern: disabled by default; sessions and templates saved before
     // the option existed have no field and fall back to "every step plays".
     applyPlayPattern(el, cfg.play_pattern);
+    // The config it just restored may leave a single note length (copying
+    // another synth's parameters): the rhythm highlight is dropped if it no
+    // longer has a nuance to show.
+    refreshHighlightState(el);
 }
 
 // One bass/medium/treble filter group: used four times per card

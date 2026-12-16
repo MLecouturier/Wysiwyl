@@ -5,12 +5,15 @@
 //
 // Its control is the Zones section title — a button dressed as a section
 // title, with the state's glyph next to the label — so the zones row keeps
-// its room for the selection readouts. The buffer is computed by the backend
-// at the *grid* resolution and painted on #note-highlight-overlay, a canvas
-// stacked between the image and the zone overlays, sized and positioned like
-// the image surfaces (image/zoom.js) so it follows the viewer's zoom for free.
-// The canvas never receives pointer events: zone selection keeps working over
-// it.
+// its room for the selection readouts. The control cycles Off → Note → Rhythm,
+// skipping the rhythm picture when it would say nothing (a single note length
+// paints one flat shade) or when the play pattern drives the reading instead;
+// a mode that stops being available is dropped on the spot (see
+// refreshHighlightState). The buffer is computed by the backend at the *grid*
+// resolution and painted on #note-highlight-overlay, a canvas stacked between
+// the image and the zone overlays, sized and positioned like the image
+// surfaces (image/zoom.js) so it follows the viewer's zoom for free. The
+// canvas never receives pointer events: zone selection keeps working over it.
 //
 // Refresh policy: while a mode is active, every change that alters what the
 // synth would play re-requests the picture — the image (adjustments, crop,
@@ -25,6 +28,7 @@ import { appEvents, viewer } from '../core/state.js';
 import { decodePixelResponse } from '../core/utils.js';
 import {
     createHighlightStore, highlightIcon, highlightTitleKey,
+    isHighlightAvailable, nextHighlightMode,
 } from './highlight-model.js';
 
 // Deferred so importing this module does not touch the Tauri globals.
@@ -137,6 +141,16 @@ export function invalidateHighlight(id) {
 
 // ---------- The Zones title control ----------
 
+// The rhythm picture only makes sense when the pixel durations vary (two note
+// lengths or more) and drive the reading. With the play pattern on, the steps
+// — rests included — decide the sequence, so a map of the pixel durations would
+// describe a reading the synth does not follow. The card is the source of
+// truth: its note-length buttons and its .play-pattern-on marker.
+function rhythmAvailable(el) {
+    if (el.classList.contains('play-pattern-on')) return false;
+    return el.querySelectorAll('.note-length-btn.active').length >= 2;
+}
+
 /// Reflects a card's highlight state on the Zones title, which is its control:
 /// the state glyph, the active look, `aria-pressed` (a three-state toggle uses
 /// "mixed" for the middle one) and the state text as tooltip / accessible name.
@@ -169,12 +183,32 @@ export function wireHighlightButton(el) {
     const btn = el?.querySelector('.synth-zones-title');
     if (!btn) return;
     // The id is read from the card at click time: it follows the renumbering.
+    // The cycle only offers the modes the card can show (the rhythm picture is
+    // skipped while it would paint a flat shade or fight the play pattern).
     btn.addEventListener('click', () => {
-        store.cycle(Number(el.dataset.synthId));
+        const id = Number(el.dataset.synthId);
+        store.set(id, nextHighlightMode(store.get(id), { rhythm: rhythmAvailable(el) }));
         syncAllHighlightButtons();
         schedule();
     });
     syncHighlightButton(el);
+}
+
+/// Drops the highlight when its mode stops being available — the rhythm
+/// picture once a single note length is left or the play pattern starts. The
+/// card changed under it, so it must not keep showing a picture that says
+/// nothing or that the synth does not follow. A no-op otherwise, so the
+/// callers can hook it wherever those settings change.
+export function refreshHighlightState(el) {
+    if (!el?.dataset.synthId) return;
+    const id = Number(el.dataset.synthId);
+    const mode = store.get(id);
+    if (mode === 'off' || isHighlightAvailable(mode, { rhythm: rhythmAvailable(el) })) {
+        return;
+    }
+    store.forget(id);
+    syncAllHighlightButtons();
+    schedule();
 }
 
 // ---------- Lifecycle ----------

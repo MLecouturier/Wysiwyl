@@ -29,10 +29,31 @@ export function isHighlightMode(mode) {
     return HIGHLIGHT_MODES.includes(mode);
 }
 
-// The state a click on the button moves to.
-export function nextHighlightMode(mode) {
-    const index = HIGHLIGHT_MODES.indexOf(isHighlightMode(mode) ? mode : 'off');
-    return HIGHLIGHT_MODES[(index + 1) % HIGHLIGHT_MODES.length];
+// The modes the control can reach, in cycle order. The rhythm picture only
+// makes sense when there is a nuance to show (two note lengths or more) and
+// when the pixel durations are what drives the reading: the play pattern turns
+// steps into rests, so a duration map would describe a sequence the synth does
+// not follow.
+function reachableModes(rhythm) {
+    return rhythm ? HIGHLIGHT_MODES : ['off', 'note'];
+}
+
+/// Whether a mode can be reached in the current playing context. `rhythm`
+/// (default true) is false when the rhythm picture would say nothing: a single
+/// note length paints one flat shade, and with the play pattern on the steps —
+/// rests included — decide the reading.
+export function isHighlightAvailable(mode, { rhythm = true } = {}) {
+    return reachableModes(rhythm).includes(mode);
+}
+
+// The state a click on the control moves to, within the reachable modes.
+export function nextHighlightMode(mode, { rhythm = true } = {}) {
+    const modes = reachableModes(rhythm);
+    const index = modes.indexOf(mode);
+    // An unknown or temporarily unavailable state (the rhythm picture once it
+    // stops making sense) counts as off: the cycle restarts on the first mode
+    // shown, Note.
+    return modes[(index < 0 ? 1 : index + 1) % modes.length];
 }
 
 export function highlightIcon(mode) {
