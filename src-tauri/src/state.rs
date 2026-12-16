@@ -253,12 +253,12 @@ impl<'de> Deserialize<'de> for Scale {
     }
 }
 
-/// Time signature of the metronome: the frame the accent grid is read
-/// against. It defines the numerator (beats per bar, 1–16) and the
-/// denominator (note value of one beat: 1, 2, 4, 8 or 16). The common
-/// meters are named variants; any other combination within the bounds is
-/// held by `Custom`. Serialized as a `"n/d"` string, so a config file keeps
-/// `"4/4"` and accepts `"13/16"`, and a legacy string still parses.
+/// Time signature of the metronome: the frame the accent cycle is sized
+/// against. It defines the numerator (beats per bar, 1–16, i.e. one accent
+/// slot per beat) and the denominator (note value of one beat: 1, 2, 4, 8 or
+/// 16). The common meters are named variants; any other combination within the
+/// bounds is held by `Custom`. Serialized as a `"n/d"` string, so a config
+/// file keeps `"4/4"` and accepts `"13/16"`, and a legacy string still parses.
 ///
 /// The denominator is capped at 16 because the engine counts in wakes
 /// (1/12 of a quarter note): a beat unit divides evenly down to a sixteenth
@@ -645,6 +645,7 @@ impl Synth {
         self.playback.start_pending = false;
         self.playback.stop_pending = false;
         self.playback.pattern_step = 0;
+        self.playback.accent_slot = 0;
         self.release_notes(midi);
     }
 
@@ -1045,6 +1046,14 @@ pub struct Playback {
     /// Index of the play pattern's next step (volatile, never serialized).
     /// Independent of the pixel cursor: reset at play / rewind / stop.
     pub pattern_step: usize,
+    /// Accent slot of the next played step (volatile, never serialized): the
+    /// number of steps played since the last reset, reduced modulo the time
+    /// signature's numerator. It is the synth's own accent cycle: it advances
+    /// with the pixel cursor (a played step), ignores the sequence loop, the
+    /// rests and the master clock alike, so two consecutive steps never read
+    /// the same slot. Reset at play / rewind / stop, like the other read
+    /// counters.
+    pub accent_slot: usize,
 }
 
 impl Default for Playback {
@@ -1071,6 +1080,7 @@ impl Default for Playback {
             stop_pending: false,
             upcoming_seq: 0,
             pattern_step: 0,
+            accent_slot: 0,
         }
     }
 }
@@ -1373,10 +1383,13 @@ mod tests {
         synth.playback.playing = true;
         synth.playback.start_pending = true;
         synth.playback.stop_pending = true;
+        synth.playback.accent_slot = 2;
         synth.stop_playback(&MidiState::default());
         assert!(!synth.playback.playing);
         assert!(!synth.playback.start_pending);
         assert!(!synth.playback.stop_pending);
+        // The accent measure restarts with the transport
+        assert_eq!(synth.playback.accent_slot, 0);
     }
 
     #[test]

@@ -33,7 +33,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - **Note lengths** — sixteenth, eighth, quarter, half, whole: the pixel's brightness picks its length; reverse, ternary (triplets), sustained/pizzicato articulation and legato are available.
 - **Timing** — quantize to the master bar (the step rate is snapped so the bar holds a whole number of steps, derived from the time signature; note lengths are never cut) and chance (per-step play probability).
 - **Play pattern** — per-synth gate: only the checked steps of its own tempo play a pixel. The pattern is built from N-step sections (N = the time signature's numerator, up to 16 steps in total); checks and rests advance the pattern, a rest leaving the playhead on the same pixel, so no pixel is skipped. Sections can be added (a copy of the previous one) or the last one removed; at least one step always stays checked. Counted in the synth's steps, not in metronome beats. A rest still occupies one step of the synth's tempo: the reading duration shown on the card counts each of them like a played pixel.
-- **Accent** — per-beat velocity levels (off / weak / normal / strong), multiplied by global values from the config file.
+- **Accent** — per-step velocity levels (off / weak / normal / strong) that cycle over the measure's beats, multiplied by global values from the config file.
 - **Note range** — cumulative bass (21–47), medium (48–71), treble (72–108) filters (bounds configurable), one per voice in polyphonic mode; the note is rescaled across the allowed range, whose bounds — and the low note of every octave it contains — are marked under the hue-shift slider in linear mode.
 - **Scale** — snap the notes to a scale defined in the config file (the 14 built-ins are the defaults), with a selectable tonic (a scale holding all twelve semitones = no quantization).
 - **Sector mapping** — the monophonic hue → note mapping can stay linear (Off) or split the hue circle into one equal sector per scale degree, starting on the tonic; inside a sector the hue plays that degree's octaves low→high or high→low. A sector ruler under the hue-shift slider shows the boundaries and notes. A degree absent from the note range falls back to the linear mapping for that hue.
@@ -67,7 +67,7 @@ A JSONC file — JSON with `//` and `/* */` comments (opened with the gear butto
 - `max_image_size` — longest side of imported images (0 = capped to 8192).
 - `default_bpm` — startup tempo.
 - `clock_mode` / `clock_source` — clock source and its input port.
-- `time_signature` — accent-grid frame ("4/4", "7/8"… or any "n/d": n 1–16, d 1/2/4/8/16).
+- `time_signature` — accent-cycle frame ("4/4", "7/8"… or any "n/d": n 1–16, d 1/2/4/8/16).
 - `accent_levels` — velocity multipliers of the four accent levels.
 - `note_range_bounds` — low/high note bounds of the bass/medium/treble filters.
 - `synth_colors` — palette of the synth color picker.

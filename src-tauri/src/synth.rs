@@ -195,13 +195,15 @@ pub fn set_synth_order(order: Vec<u32>, state: State<SynthState>) -> Result<(), 
 }
 
 /// Puts a synth's playhead back at the start of its sequence: the pixel
-/// cursor, the deferred one-shot end, the tempo accumulator and the play
-/// pattern index. Pure, so the rewind's counters are unit-tested.
+/// cursor, the deferred one-shot end, the tempo accumulator, the play
+/// pattern index and the accent slot. Pure, so the rewind's counters are
+/// unit-tested.
 pub fn rewind_synth(synth: &mut Synth) {
     synth.playback.cursor = 0;
     synth.playback.end_pending = false;
     synth.playback.tempo_accumulator = 0.0;
     synth.playback.pattern_step = 0;
+    synth.playback.accent_slot = 0;
 }
 
 #[tauri::command]
@@ -247,8 +249,10 @@ fn arm_synth_playback(synth: &mut Synth, mode: LaunchQuantize) -> SynthPlaybackS
     // The cursor is preserved: playback resumes where it stopped.
     synth.playback.end_pending = false;
     // The play pattern restarts from its first step on every play, like the
-    // other read counters (the pixel cursor itself resumes where it stopped).
+    // other read counters (the pixel cursor itself resumes where it stopped),
+    // and the accent measure restarts on its downbeat.
     synth.playback.pattern_step = 0;
+    synth.playback.accent_slot = 0;
     synth.playback_state()
 }
 
@@ -1699,6 +1703,7 @@ mod tests {
         let mut synth = Synth::new(1);
         synth.playback.stop_pending = true;
         synth.playback.pattern_step = 5;
+        synth.playback.accent_slot = 3;
 
         assert_eq!(
             arm_synth_playback(&mut synth, LaunchQuantize::Beat),
@@ -1709,6 +1714,7 @@ mod tests {
         assert!(!synth.playback.playing);
         assert!(!synth.playback.stop_pending);
         assert_eq!(synth.playback.pattern_step, 0);
+        assert_eq!(synth.playback.accent_slot, 0);
 
         synth.playback.playing = true;
         synth.playback.armed = false;
@@ -1924,6 +1930,7 @@ mod tests {
         synth.playback.end_pending = true;
         synth.playback.tempo_accumulator = 0.5;
         synth.playback.pattern_step = 3;
+        synth.playback.accent_slot = 2;
 
         rewind_synth(&mut synth);
 
@@ -1931,5 +1938,6 @@ mod tests {
         assert!(!synth.playback.end_pending);
         assert_eq!(synth.playback.tempo_accumulator, 0.0);
         assert_eq!(synth.playback.pattern_step, 0);
+        assert_eq!(synth.playback.accent_slot, 0);
     }
 }

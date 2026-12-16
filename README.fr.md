@@ -33,7 +33,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - **Longueurs de note** — double croche, croche, noire, blanche, ronde : la luminosité du pixel choisit sa durée ; inversion, ternaire (triolets), articulation soutenue/pizzicato et legato disponibles.
 - **Timing** — quantize sur la mesure maître (le rythme des pas est recalé pour que la mesure contienne un nombre entier de pas, d'après la signature rythmique ; les longueurs de notes ne sont jamais coupées) et chance (probabilité de jeu par pas).
 - **Motif de lecture** — filtre par synthé : seuls les pas cochés de son propre tempo jouent un pixel. Le motif est fait de sections de N pas (N = numérateur de la signature, 16 pas au total au maximum) ; pas cochés et silences font avancer le motif, un silence laissant la tête de lecture sur le même pixel, donc aucun pixel n'est sauté. On peut ajouter une section (copie de la précédente) ou retirer la dernière ; au moins un pas reste toujours coché. Compté en pas du synthé, pas en temps du métronome. Un silence occupe tout de même un pas du tempo du synthé : la durée de lecture affichée sur la carte les compte comme un pixel joué.
-- **Accent** — niveaux de vélocité par temps (off / faible / normal / fort), multipliés par des valeurs globales du fichier de config.
+- **Accent** — niveaux de vélocité par pas (off / faible / normal / fort), cyclés sur les temps de la mesure, multipliés par des valeurs globales du fichier de config.
 - **Plage de notes** — filtres basses (21–47), médiums (48–71), aigus (72–108) cumulables (bornes configurables), un par voix en polyphonique ; la note est recalée dans la plage autorisée, dont les bornes — et la note de début de chaque octave qu'elle contient — sont repérées sous le curseur de décalage de teinte en mode linéaire.
 - **Gamme** — accroche les notes à une gamme définie dans le fichier de config (les 14 gammes intégrées servent de valeurs par défaut), avec une tonique choisissable (une gamme de douze demi-tons = aucune quantification).
 - **Mapping par secteurs** — le mapping monophonique teinte → note reste linéaire (Off) ou découpe le cercle des teintes en secteurs égaux, un par degré de la gamme en partant de la tonique ; dans un secteur, la teinte parcourt les octaves de ce degré du grave vers l'aigu ou de l'aigu vers le grave. Une règle de secteurs sous le curseur de décalage de teinte affiche les frontières et les notes. Un degré absent de la tessiture retombe sur le mapping linéaire pour cette teinte.
@@ -67,7 +67,7 @@ Un fichier JSONC — du JSON avec commentaires `//` et `/* */` (ouvert via le bo
 - `max_image_size` — plus grand côté des images importées (0 = plafonné à 8192).
 - `default_bpm` — tempo de démarrage.
 - `clock_mode` / `clock_source` — source d'horloge et son port d'entrée.
-- `time_signature` — cadre de la grille d'accent (« 4/4 », « 7/8 »… ou tout « n/d » : n 1–16, d 1/2/4/8/16).
+- `time_signature` — cadre du cycle d'accent (« 4/4 », « 7/8 »… ou tout « n/d » : n 1–16, d 1/2/4/8/16).
 - `accent_levels` — multiplicateurs de vélocité des quatre niveaux d'accent.
 - `note_range_bounds` — bornes basses/hautes des filtres basses/médiums/aigus.
 - `synth_colors` — palette du sélecteur de couleur des synthés.

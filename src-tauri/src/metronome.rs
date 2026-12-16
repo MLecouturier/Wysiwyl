@@ -1357,7 +1357,6 @@ fn step_synth_once(
     image: &DynamicImage,
     midi: &MidiState,
     tick: TickConfig,
-    wake: Option<u64>,
     timing: Option<WakeTiming>,
     out: &mut WakeOutput,
 ) -> StepOutcome {
@@ -1466,15 +1465,19 @@ fn step_synth_once(
     let luma = pixel_luma(r, g, b);
     let brightness_level = luma_to_level(luma);
     // Measure accent: the pixel's velocity is scaled by the accent level of
-    // the beat it starts on (global time signature + the synth's pattern).
-    // Disabled, on a manual step or past the bar's slots, the factor is
+    // the step it starts on. The slot is the synth's own played-step counter,
+    // so it follows its tempo ratio, its note lengths, its rests, its play
+    // pattern and its sequence loop, and can never repeat on two consecutive
+    // steps (the master wake grid used to re-read the same beat's accent for
+    // every step falling inside it — a triplet length or a fast ratio then
+    // doubled the downbeat). Disabled or past the bar's slots, the factor is
     // neutral (100%) and the pixel keeps its saturation-derived velocity.
     let accent = accent_percent(
         tick.time_signature,
         tick.accent_levels,
         &synth.config.accent_pattern,
         synth.config.accent_enabled,
-        wake,
+        step_accent_slot(&synth.playback, tick.time_signature.numerator()),
     );
     let velocity = pixel_velocity(r, g, b, a, &synth.config, accent);
     synth.playback.velocity = velocity;
@@ -1651,11 +1654,15 @@ fn step_synth_once(
     out.events.push(WakeEvent::Tick(payload));
 
     // Then advance the playhead for the next step, following the current
-    // travel direction (see `advance_playhead`).
+    // travel direction (see `advance_playhead`), and the accent measure with
+    // it: the slot counts the played steps, so it must move exactly here and
+    // nowhere else (the sequence loop does not reset it).
     let advance = advance_playhead(&synth.config, &synth.playback, pos, seq_len);
     synth.playback.play_forward = advance.forward;
     synth.playback.cursor = advance.next;
     synth.playback.end_pending = advance.end_pending;
+    synth.playback.accent_slot =
+        next_accent_slot(synth.playback.accent_slot, tick.time_signature.numerator());
 
     // Announce the next step (a prediction) so the frontend can draw its
     // cursor and the play-pattern halo slightly ahead of the sound. Purely
@@ -1827,19 +1834,31 @@ fn bar_wakes(signature: TimeSignature) -> u64 {
     signature.numerator() as u64 * wakes_per_unit(signature)
 }
 
-/// Accent slot of a wake within its bar: 0 = downbeat. The bar is walked
-/// from the metronome's absolute origin, so the grid is shared by every
-/// synth and follows the master / DAW clock.
-fn accent_slot(signature: TimeSignature, wake: u64) -> usize {
-    let unit = wakes_per_unit(signature).max(1);
-    ((wake % bar_wakes(signature)) / unit) as usize
+/// The accent slot reached by the next played step: the synth's own
+/// played-step counter, reduced modulo the accent cycle. Being the synth's own
+/// counter (and not the master wake grid), the accent follows its steps —
+/// tempo ratio, note lengths, rests, the play pattern and the sequence loop
+/// alike — and can never repeat on two consecutive steps. A signature change
+/// mid-playback is absorbed by the reduction, never a panic.
+fn next_accent_slot(slot: usize, numerator: usize) -> usize {
+    (slot + 1) % numerator.max(1)
+}
+
+/// Accent slot of the step about to be played, reduced modulo the current
+/// signature's numerator: the synth's own counter, so the accent no longer
+/// depends on where the master clock stands. Reduced again on read (the
+/// counter was advanced against the previous numerator), which keeps a
+/// signature change mid-playback safe.
+fn step_accent_slot(playback: &Playback, numerator: usize) -> usize {
+    playback.accent_slot % numerator.max(1)
 }
 
 /// Position of a wake in the measure, for the current signature: its
 /// 0-based beat slot (`beat_in_bar`, the beat unit being the signature's
 /// denominator note) and whether the wake sits exactly on a beat boundary.
-/// The measure is walked from the metronome's absolute origin, exactly like
-/// the accent grid, so every synth shares it. Pure, so the beat math is
+/// The measure is walked from the metronome's absolute origin, so every synth
+/// shares it (the launch quantization and the metronome itself read it; the
+/// accent cycle is the synth's own). Pure, so the beat math is
 /// unit-tested without the metronome thread.
 fn beat_position(signature: TimeSignature, wake: u64) -> (u64, bool) {
     let unit = wakes_per_unit(signature).max(1);
@@ -1863,23 +1882,19 @@ fn should_launch(mode: LaunchQuantize, beat_in_bar: u64, is_beat_boundary: bool)
     }
 }
 
-/// Velocity multiplier (percent) of the accent sitting at `wake` in the
-/// synth's pattern: 100 (neutral) when the accent is off, when the slot
-/// falls past the signature's numerator, or on a manual step (`wake` None).
+/// Velocity multiplier (percent) of the accent sitting at `slot` in the
+/// synth's pattern: 100 (neutral) when the accent is off or when the slot
+/// falls past the signature's numerator.
 fn accent_percent(
     signature: TimeSignature,
     levels: AccentLevels,
     pattern: &[AccentLevel; 16],
     enabled: bool,
-    wake: Option<u64>,
+    slot: usize,
 ) -> u8 {
-    let Some(wake) = wake else {
-        return 100;
-    };
     if !enabled {
         return 100;
     }
-    let slot = accent_slot(signature, wake);
     if slot >= signature.numerator() {
         return 100;
     }
@@ -3031,7 +3046,7 @@ fn tick_synth(
         synth.playback.armed = false;
         synth.playback.playing = true;
         synth.playback.tempo_accumulator = 0.0;
-        let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing, out);
+        let outcome = step_synth_once(app, synth, image, midi, tick, timing, out);
         if let Some(length_beats) = outcome.length {
             synth.playback.tempo_accumulator = 1.0 - length_beats;
         }
@@ -3058,7 +3073,7 @@ fn tick_synth(
         return;
     };
 
-    let outcome = step_synth_once(app, synth, image, midi, tick, Some(wake), timing, out);
+    let outcome = step_synth_once(app, synth, image, midi, tick, timing, out);
     if let Some(length_beats) = outcome.length {
         // Note lengths enabled: the played pixel occupies exactly its
         // note's duration. Rewind the accumulator so the next pixel is due
@@ -3603,7 +3618,7 @@ pub fn step_synth(
     }
 
     let mut out = WakeOutput::default();
-    let outcome = step_synth_once(&app, synth, image, &midi_state, tick, None, None, &mut out);
+    let outcome = step_synth_once(&app, synth, image, &midi_state, tick, None, &mut out);
 
     // In the sustained articulation the notes are held for their full
     // duration, so schedule their Note Off: the pixel's note length when
@@ -5941,44 +5956,52 @@ mod tests {
     }
 
     #[test]
-    fn accent_slot_follows_the_bar_grid() {
-        // 4/4: four quarter slots of 12 wakes
-        assert_eq!(accent_slot(TimeSignature::FourFour, 0), 0);
-        assert_eq!(accent_slot(TimeSignature::FourFour, 11), 0);
-        assert_eq!(accent_slot(TimeSignature::FourFour, 12), 1);
-        assert_eq!(accent_slot(TimeSignature::FourFour, 47), 3);
-        // The bar wraps around
-        assert_eq!(accent_slot(TimeSignature::FourFour, 48), 0);
-        assert_eq!(accent_slot(TimeSignature::FourFour, 48 + 24), 2);
-        // 6/8: six eighth slots of 6 wakes
-        assert_eq!(accent_slot(TimeSignature::SixEight, 6), 1);
-        assert_eq!(accent_slot(TimeSignature::SixEight, 35), 5);
-        assert_eq!(accent_slot(TimeSignature::SixEight, 36), 0);
+    fn accent_slot_reduces_the_played_step_counter() {
+        // The accent no longer samples the master clock: the slot is the
+        // synth's own played-step counter, reduced modulo the numerator.
+        let mut playback = Playback::default();
+        for (stored, numerator, slot) in [
+            (0usize, 4usize, 0usize),
+            (3, 4, 3),
+            (4, 4, 0),
+            (7, 4, 3),
+            // A signature change mid-playback reduces instead of overflowing
+            (3, 3, 0),
+            (5, 6, 5),
+            (15, 1, 0),
+        ] {
+            playback.accent_slot = stored;
+            assert_eq!(step_accent_slot(&playback, numerator), slot);
+        }
+        // A degenerate numerator (never produced by the sanitizer) is safe
+        assert_eq!(step_accent_slot(&playback, 0), 0);
     }
 
     #[test]
     fn accent_percent_is_neutral_when_disabled_or_off_grid() {
         let levels = AccentLevels::default();
         let pattern = TimeSignature::FourFour.default_accent_pattern();
-        // Disabled: neutral whatever the wake
+        // Disabled: neutral whatever the slot
         assert_eq!(
-            accent_percent(TimeSignature::FourFour, levels, &pattern, false, Some(0)),
+            accent_percent(TimeSignature::FourFour, levels, &pattern, false, 0),
             100
         );
-        // Manual step (no wake): neutral
+        // Past the bar's slots: neutral (defensive, the slot is always reduced)
         assert_eq!(
-            accent_percent(TimeSignature::FourFour, levels, &pattern, true, None),
+            accent_percent(TimeSignature::FourFour, levels, &pattern, true, 4),
             100
         );
         // Enabled: the downbeat reads the strong level, the off-beat weak
         assert_eq!(
-            accent_percent(TimeSignature::FourFour, levels, &pattern, true, Some(0)),
+            accent_percent(TimeSignature::FourFour, levels, &pattern, true, 0),
             levels.strong
         );
         assert_eq!(
-            accent_percent(TimeSignature::FourFour, levels, &pattern, true, Some(12)),
+            accent_percent(TimeSignature::FourFour, levels, &pattern, true, 1),
             levels.weak
         );
+        // Disabled: the velocity itself goes through untouched
+        assert_eq!(apply_accent(87, 100), 87);
     }
 
     #[test]
@@ -6255,5 +6278,264 @@ mod timing_tests {
         assert!(ended, "the one-shot sequence reached its end");
         assert_eq!(synth.playback.cursor, 1);
         assert!(synth.playback.end_pending);
+    }
+
+    /// Simulates the accent bookkeeping of `step_synth_once` for `steps`
+    /// steps: the play pattern gate first (a rest computes no accent and
+    /// leaves the cursor and the slot alone), then the accent slot read
+    /// *before* the cursor and the slot advance together. Returns the slot
+    /// read on each step (`None` on a rest, where no accent is computed at
+    /// all).
+    fn accented_steps(
+        synth: &mut Synth,
+        seq_len: usize,
+        signature: TimeSignature,
+        steps: usize,
+    ) -> Vec<Option<usize>> {
+        let mut read = Vec::new();
+        for _ in 0..steps {
+            if !play_pattern_gate(synth).plays {
+                read.push(None);
+                continue;
+            }
+            // The slot of the step about to play, before it advances.
+            read.push(Some(step_accent_slot(
+                &synth.playback,
+                signature.numerator(),
+            )));
+            let pos = synth.playback.cursor % seq_len;
+            let advance = advance_playhead(&synth.config, &synth.playback, pos, seq_len);
+            synth.playback.cursor = advance.next;
+            synth.playback.play_forward = advance.forward;
+            synth.playback.end_pending = advance.end_pending;
+            synth.playback.accent_slot =
+                next_accent_slot(synth.playback.accent_slot, signature.numerator());
+        }
+        read
+    }
+
+    #[test]
+    fn accent_slot_counts_the_played_steps_in_four_four() {
+        // Pattern x x x x, ratio 1: one slot per played step, wrapping on the
+        // bar.
+        let mut synth = Synth::new(1);
+        synth.config.loop_enabled = true;
+        synth.config.accent_enabled = true;
+        synth.config.play_pattern = play_pattern(&[true, true, true, true]);
+        let read = accented_steps(&mut synth, 4, TimeSignature::FourFour, 9);
+        assert_eq!(
+            read,
+            vec![
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(0),
+            ]
+        );
+    }
+
+    #[test]
+    fn accent_slot_ignores_the_rests_of_the_play_pattern() {
+        // Pattern x . x x: three played steps per pattern cycle, one slot
+        // each — so the fourth played step (first of the next cycle) reads
+        // slot 3, not 0. The rest computes no accent and moves neither the
+        // cursor nor the slot.
+        let mut synth = Synth::new(1);
+        synth.config.loop_enabled = true;
+        synth.config.play_pattern = play_pattern(&[true, false, true, true]);
+        let read = accented_steps(&mut synth, 4, TimeSignature::FourFour, 8);
+        assert_eq!(
+            read,
+            vec![
+                Some(0),
+                None,
+                Some(1),
+                Some(2),
+                Some(3),
+                None,
+                Some(0),
+                Some(1),
+            ]
+        );
+
+        // A rest first: nothing is played, nothing moves
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = play_pattern(&[false, true]);
+        synth.playback.cursor = 1;
+        assert_eq!(
+            accented_steps(&mut synth, 4, TimeSignature::FourFour, 1),
+            vec![None]
+        );
+        assert_eq!(synth.playback.cursor, 1);
+        assert_eq!(synth.playback.accent_slot, 0);
+    }
+
+    #[test]
+    fn accent_slot_keeps_counting_through_the_sequence_loop() {
+        // Five pixels in 4/4: the sequence wraps on 5, the accent measure on
+        // the bar — the loop never resets the slot.
+        let mut synth = Synth::new(1);
+        synth.config.loop_enabled = true;
+        synth.config.play_pattern = play_pattern(&[true, true, true, true]);
+        let read = accented_steps(&mut synth, 5, TimeSignature::FourFour, 9);
+        assert_eq!(
+            read,
+            vec![
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(0),
+            ]
+        );
+        // The pixel cursor did wrap on the sequence meanwhile
+        assert_eq!(synth.playback.cursor, 4);
+    }
+
+    /// Plays `wakes` metronome wakes at `ratio` and returns the accent slot
+    /// read on every played step: the launch step at wake 0, then one per
+    /// fired wake, paced exactly like the metronome thread (see
+    /// `wake_fires` / `step_synth_once`). `length` is the played note length
+    /// in the synth's own beats (ternary factor included) when note lengths
+    /// are on: it rewinds the accumulator after every step.
+    fn accent_slots_over(ratio: f64, length: Option<f64>, wakes: usize) -> Vec<Option<usize>> {
+        let numerator = TimeSignature::FourFour.numerator();
+        let mut synth = Synth::new(1);
+        synth.config.loop_enabled = true;
+        synth.config.accent_enabled = true;
+        synth.config.play_pattern = play_pattern(&[true, true, true, true]);
+        let seq_len = 4;
+
+        // One played step: read the slot first, then advance, like
+        // `step_synth_once`.
+        fn play(synth: &mut Synth, seq_len: usize, numerator: usize) -> Option<usize> {
+            let slot = step_accent_slot(&synth.playback, numerator);
+            let pos = synth.playback.cursor % seq_len;
+            let advance = advance_playhead(&synth.config, &synth.playback, pos, seq_len);
+            synth.playback.cursor = advance.next;
+            synth.playback.play_forward = advance.forward;
+            synth.playback.end_pending = advance.end_pending;
+            synth.playback.accent_slot = next_accent_slot(synth.playback.accent_slot, numerator);
+            Some(slot)
+        }
+
+        let mut read = vec![play(&mut synth, seq_len, numerator)];
+        let mut accumulator = 1.0 - length.unwrap_or(1.0);
+        for _ in 0..wakes {
+            accumulator += ratio / WAKES_PER_BEAT as f64;
+            if accumulator < 1.0 - ACC_EPSILON {
+                continue;
+            }
+            let carry = accumulator - 1.0;
+            read.push(play(&mut synth, seq_len, numerator));
+            accumulator = match length {
+                Some(length) => 1.0 - length + carry,
+                None => carry,
+            };
+        }
+        read
+    }
+
+    #[test]
+    fn accent_slot_repeats_only_on_the_accent_cycle_whatever_the_pacing() {
+        // The accent is the synth's own step cycle, never the master wake
+        // grid: whatever the tempo ratio or the note length (ternary included)
+        // makes the steps as long or as short as it likes, consecutive played
+        // steps never read the same slot — the downbeat cannot double.
+        let triplet_quarter = Some(2.0 / 3.0);
+        let triplet_eighth = Some(1.0 / 3.0);
+        let plain_quarter = None;
+        for (ratio, length, wakes, played) in [
+            // ratio 1, quarter steps: one step per beat, the historical grid
+            (1.0, plain_quarter, 48, 4usize),
+            // Ternary: 8-wake steps (two steps in the first beat before)
+            (1.0, triplet_quarter, 48, 6),
+            // Ternary eighth: 4-wake steps, three per beat
+            (1.0, triplet_eighth, 24, 6),
+            // Fast ratios, no note lengths: the same doubling used to happen
+            (1.5, plain_quarter, 48, 6),
+            (2.0, plain_quarter, 24, 4),
+            // Slow: each step lands in a different beat, nothing to dedupe
+            (0.5, plain_quarter, 96, 4),
+        ] {
+            let read = accent_slots_over(ratio, length, wakes);
+            assert_eq!(read.len(), played + 1, "ratio {ratio}, length {length:?}");
+            let expected: Vec<Option<usize>> = (0..=played).map(|i| Some(i % 4)).collect();
+            assert_eq!(read, expected, "ratio {ratio}, length {length:?}");
+        }
+    }
+
+    #[test]
+    fn accent_slot_survives_a_signature_change_without_panicking() {
+        // The slot is reduced against the current numerator when it is read
+        // and when it advances, so a signature change mid-playback can never
+        // index past the accent pattern.
+        let levels = AccentLevels::default();
+        let mut synth = Synth::new(1);
+        synth.config.play_pattern = play_pattern(&[true, true, true, true]);
+        for signature in [
+            TimeSignature::TwoFour,
+            TimeSignature::ThreeFour,
+            TimeSignature::FourFour,
+            TimeSignature::FiveFour,
+            TimeSignature::SixEight,
+            TimeSignature::SevenEight,
+            TimeSignature::TwelveEight,
+        ] {
+            let numerator = signature.numerator();
+            let pattern = signature.default_accent_pattern();
+            for stored in [0usize, 3, 4, 7, 15] {
+                synth.playback.accent_slot = stored;
+                let slot = step_accent_slot(&synth.playback, numerator);
+                assert!(
+                    slot < numerator,
+                    "{signature:?}: slot {slot} past {numerator}"
+                );
+                assert!(next_accent_slot(stored, numerator) < numerator);
+                // Reading it always lands on a level of the bar
+                let _ = accent_percent(signature, levels, &pattern, true, slot);
+            }
+        }
+        // 4/4 slot 3 into a 3/4 bar: reduced to the downbeat, then advances
+        synth.playback.accent_slot = 3;
+        assert_eq!(
+            step_accent_slot(&synth.playback, TimeSignature::ThreeFour.numerator()),
+            0
+        );
+        assert_eq!(next_accent_slot(3, 3), 1);
+    }
+
+    #[test]
+    fn accent_slot_ignores_the_play_pattern_and_the_master_clock() {
+        // The play pattern is not part of the accent anymore: the slot is the
+        // synth's own counter in every mode, so enabling the pattern cannot
+        // change where the accent falls.
+        let mut pattern_on = Synth::new(1);
+        pattern_on.config.loop_enabled = true;
+        pattern_on.config.play_pattern = play_pattern(&[true, true, true, true]);
+        let mut pattern_off = Synth::new(1);
+        pattern_off.config.loop_enabled = true;
+        assert_eq!(
+            accented_steps(&mut pattern_on, 4, TimeSignature::FourFour, 6),
+            accented_steps(&mut pattern_off, 4, TimeSignature::FourFour, 6)
+        );
+
+        // And a fresh playback (a launch, a rewind, a stop) starts on the
+        // downbeat whatever the metronome's position: the counter is the only
+        // input left.
+        let fresh = Synth::new(1);
+        assert_eq!(
+            step_accent_slot(&fresh.playback, TimeSignature::FourFour.numerator()),
+            0
+        );
     }
 }

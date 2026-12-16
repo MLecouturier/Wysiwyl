@@ -336,14 +336,14 @@ pub struct AppConfig {
     /// follows the clock of one chosen input port, `master` broadcasts a
     /// MIDI clock to every output port while playing.
     pub clock_mode: ClockMode,
-    /// Time signature of the metronome: the accent grid's frame. Defines how
-    /// many beats make a bar and the note value of one beat; the accent
-    /// patterns of the synths are read against it.
+    /// Time signature of the metronome: the accent cycle's frame. Defines how
+    /// many beats make a bar (one accent slot per beat, i.e. the length of
+    /// every synth's accent cycle) and the note value of one beat.
     pub time_signature: TimeSignature,
     /// Velocity multipliers (in percent) of the four accent levels
-    /// (off/strong/normal/weak), hand-editable here. A pixel's velocity is
-    /// scaled by the percentage of the level sitting on its beat, then
-    /// clamped to 1–127. 100 = neutral.
+    /// (off/strong/normal/weak), hand-editable here. A played step's velocity
+    /// is scaled by the percentage of the level sitting at its position in the
+    /// accent cycle, then clamped to 1–127. 100 = neutral.
     pub accent_levels: AccentLevels,
     /// Input port name the clock sync follows when `clock_mode` is
     /// `input`. Stored as reported by the MIDI input listeners.
