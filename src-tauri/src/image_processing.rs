@@ -563,14 +563,316 @@ pub async fn rotate_image(app: AppHandle) -> Result<LoadedImageInfo, AppError> {
     .await
 }
 
-/// The expensive prefix of the chain: downsampling to the grid resolution,
-/// then the stages that resample or blur (auto levels, bilateral simplify,
-/// the two unsharp masks). It depends only on the original image, the grid
-/// width and those four settings, so `apply_image_adjustments` caches it: an
-/// LFO re-renders ~30 times a second and almost always changes a *cheap*
-/// parameter (brightness, contrast, vibrance) while these stay put.
-/// `render_suffix` finishes from here, and the full output is byte-identical
-/// to the former single-pass version.
+/// Hue resolution of the dominant-colour vote: 10° bins, i.e. six bins per
+/// 60° sector. The hue drives the MIDI note (360° over 128 notes, ~2.8° per
+/// note): a 10° bin bounds the pitch error of a mixed cell to roughly 1.75
+/// semitones.
+const HUE_BINS_PER_SECTOR: i32 = 6;
+const HUE_BINS: usize = (HUE_BINS_PER_SECTOR as usize) * 6;
+
+/// Pixels whose channel spread is at most this (of 255) are achromatic. The
+/// HSL saturation is unusable near white and black — a near-white [248,248,250]
+/// scores 0.165 and would vote as a saturated blue — so the vote keys on the
+/// absolute chroma instead.
+const GRAY_CHROMA_MAX: u8 = 10;
+
+/// Weight of the achromatic pixels in the dominant-colour vote, relative to a
+/// fully saturated vote: a colourful detail covering roughly a quarter of the
+/// cell wins over an achromatic background, while smaller speckles do not.
+const GRAY_WEIGHT: f32 = 0.25;
+
+/// When a cell covers at most this many source pixels on average (a 4×4
+/// footprint), the render keeps the plain area average: at that ratio the hue
+/// vote cannot recover anything the average loses, and skipping it keeps a fine
+/// grid cheap. The decision is per render, so every cell uses the same method.
+const TINY_CELL_PIXELS: f32 = 16.0;
+
+fn unit_to_u8(v: f32) -> u8 {
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Rounds a value already expressed in 0..=255.
+fn byte_to_u8(v: f32) -> u8 {
+    v.round().clamp(0.0, 255.0) as u8
+}
+
+/// Absolute chroma of a pixel, 0..=255.
+fn chroma_u8(r: u8, g: u8, b: u8) -> u8 {
+    r.max(g).max(b) - r.min(g).min(b)
+}
+
+/// HSL of a pixel: hue in 0..360, saturation and lightness in 0..=1.
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let rf = r as f32 / 255.0;
+    let gf = g as f32 / 255.0;
+    let bf = b as f32 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let l = (max + min) / 2.0;
+    let delta = max - min;
+    if delta <= f32::EPSILON {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        delta / (2.0 - max - min)
+    } else {
+        delta / (max + min)
+    };
+    let h = if max == rf {
+        ((gf - bf) / delta).rem_euclid(6.0) * 60.0
+    } else if max == gf {
+        (((bf - rf) / delta) + 2.0) * 60.0
+    } else {
+        (((rf - gf) / delta) + 4.0) * 60.0
+    };
+    (h, s, l)
+}
+
+fn hsl_channel(p: f32, q: f32, mut t: f32) -> f32 {
+    if t < 0.0 {
+        t += 1.0;
+    }
+    if t > 1.0 {
+        t -= 1.0;
+    }
+    if t < 1.0 / 6.0 {
+        p + (q - p) * 6.0 * t
+    } else if t < 0.5 {
+        q
+    } else if t < 2.0 / 3.0 {
+        p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    } else {
+        p
+    }
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
+    let h = h.rem_euclid(360.0) / 360.0;
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+    if s <= f32::EPSILON {
+        let v = unit_to_u8(l);
+        return [v, v, v];
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    [
+        unit_to_u8(hsl_channel(p, q, h + 1.0 / 3.0)),
+        unit_to_u8(hsl_channel(p, q, h)),
+        unit_to_u8(hsl_channel(p, q, h - 1.0 / 3.0)),
+    ]
+}
+
+/// Hue bin and HSL lightness of a chroma-bearing pixel, without the saturation
+/// division of `rgb_to_hsl`: the vote only needs the bin and the lightness, and
+/// this is the hot path of the pass.
+fn hue_bin_and_lightness(r: u8, g: u8, b: u8) -> (usize, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = (max - min) as i32;
+    debug_assert!(delta > 0, "hue_bin_and_lightness on an achromatic pixel");
+    // Hue sector in sixths, as an integer numerator over `delta`: bin =
+    // floor(hue / 10°) = floor(sector * HUE_BINS_PER_SECTOR).
+    let num = if max == r {
+        let d = g as i32 - b as i32;
+        if d < 0 {
+            6 * delta + d
+        } else {
+            d
+        }
+    } else if max == g {
+        2 * delta + b as i32 - r as i32
+    } else {
+        4 * delta + r as i32 - g as i32
+    };
+    let bin = ((HUE_BINS_PER_SECTOR * num) / delta).clamp(0, HUE_BINS as i32 - 1) as usize;
+    (bin, (max as f32 + min as f32) / 510.0)
+}
+
+/// Source pixels covered by each destination cell on one axis, with the exact
+/// fractional overlap. The fractional weights are what keeps the average
+/// stable when the grid width changes (no sampling lattice to re-phase).
+fn axis_spans(src_len: u32, dst_len: u32) -> Vec<Vec<(u32, f32)>> {
+    let mut out = Vec::with_capacity(dst_len as usize);
+    for i in 0..dst_len {
+        let a = i as f64 * src_len as f64 / dst_len as f64;
+        let b = (i + 1) as f64 * src_len as f64 / dst_len as f64;
+        let first = a.floor() as u32;
+        let end = (b.ceil() as u32).min(src_len);
+        let mut weights = Vec::new();
+        for p in first..end {
+            let lo = a.max(p as f64);
+            let hi = b.min((p + 1) as f64);
+            let w = (hi - lo) as f32;
+            if w > 1e-6 {
+                weights.push((p, w));
+            }
+        }
+        if weights.is_empty() {
+            weights.push((a.min((src_len - 1) as f64) as u32, (b - a).max(1e-6) as f32));
+        }
+        out.push(weights);
+    }
+    out
+}
+
+/// Content-aware downscale to the grid: the luminance and alpha are the exact
+/// area average of the cell, while the hue and saturation come from the
+/// dominant colour of the cell (a 10° hue-bin vote weighted by chroma). This
+/// keeps text and structure (unlike nearest) and, above the tiny-cell
+/// threshold, keeps saturated details from being washed out or shifted to a hue
+/// between two source colours (unlike a plain area average). Cells covering at
+/// most `TINY_CELL_PIXELS` source pixels keep the plain area average instead
+/// (see that constant).
+fn hybrid_resample(src: &image::RgbaImage, target_w: u32, target_h: u32) -> image::RgbaImage {
+    let (src_w, src_h) = src.dimensions();
+    let mut out = image::RgbaImage::new(target_w, target_h);
+    if src_w == 0 || src_h == 0 || target_w == 0 || target_h == 0 {
+        return out;
+    }
+    // Native size: keep the pixels untouched (an HSL round-trip would shift
+    // near-white and near-black values).
+    if src_w == target_w && src_h == target_h {
+        return src.clone();
+    }
+
+    let xs = axis_spans(src_w, target_w);
+    let ys = axis_spans(src_h, target_h);
+    // Every cell covers exactly the same source area (the spans are the exact
+    // cell boundaries), so the total weight is constant.
+    let cell_area = (src_w as f32 / target_w as f32) * (src_h as f32 / target_h as f32);
+    // One decision for the whole render: adjacent cells must not switch method.
+    let tiny = cell_area <= TINY_CELL_PIXELS;
+    let mut bins_w = [0.0f32; HUE_BINS];
+    let mut bins_rgb = [[0.0f32; 3]; HUE_BINS];
+    // Only the bins a cell actually used need clearing; zeroing all 36 for
+    // every cell dominated the pass on fine grids.
+    let mut touched = [0u8; HUE_BINS];
+    let mut touched_len = 0usize;
+
+    for y in 0..target_h {
+        for x in 0..target_w {
+            for &bin in &touched[..touched_len] {
+                bins_w[bin as usize] = 0.0;
+                bins_rgb[bin as usize] = [0.0; 3];
+            }
+            touched_len = 0;
+            let mut touched_mask = 0u64;
+            let mut sum_aw = 0.0f32;
+            let mut sum_rgb = [0.0f32; 3];
+            let mut gray_aw = 0.0f32;
+            let mut gray_rgb = [0.0f32; 3];
+
+            for &(py, wy) in &ys[y as usize] {
+                for &(px, wx) in &xs[x as usize] {
+                    let p = src.get_pixel(px, py);
+                    let w = wx * wy;
+                    let a = p[3] as f32 / 255.0;
+                    let wa = w * a;
+                    sum_aw += wa;
+                    let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+                    sum_rgb[0] += r * wa;
+                    sum_rgb[1] += g * wa;
+                    sum_rgb[2] += b * wa;
+
+                    if tiny {
+                        continue;
+                    }
+                    let ch = chroma_u8(p[0], p[1], p[2]);
+                    if ch <= GRAY_CHROMA_MAX {
+                        // Achromatic pixels keep an unweighted mean: that is
+                        // what preserves the contrast of grey text.
+                        gray_aw += wa;
+                        gray_rgb[0] += r * wa;
+                        gray_rgb[1] += g * wa;
+                        gray_rgb[2] += b * wa;
+                    } else {
+                        let (bin, l) = hue_bin_and_lightness(p[0], p[1], p[2]);
+                        if touched_mask & (1u64 << bin) == 0 {
+                            touched_mask |= 1u64 << bin;
+                            touched[touched_len] = bin as u8;
+                            touched_len += 1;
+                        }
+                        let weight = wa * (ch as f32 / 255.0) * (0.2 + l);
+                        bins_w[bin] += weight;
+                        bins_rgb[bin][0] += r * weight;
+                        bins_rgb[bin][1] += g * weight;
+                        bins_rgb[bin][2] += b * weight;
+                    }
+                }
+            }
+
+            // Ties keep the lowest bin (the historical tie-break), so the
+            // result does not depend on the pixel order.
+            let mut best = 0usize;
+            let mut best_w = 0.0f32;
+            for &bin in &touched[..touched_len] {
+                let weight = bins_w[bin as usize];
+                if weight > best_w || (weight == best_w && (bin as usize) < best) {
+                    best = bin as usize;
+                    best_w = weight;
+                }
+            }
+            let gray_w = GRAY_WEIGHT * sum_aw;
+
+            let rgb = if tiny {
+                if sum_aw > 0.0 {
+                    [
+                        byte_to_u8(sum_rgb[0] / sum_aw),
+                        byte_to_u8(sum_rgb[1] / sum_aw),
+                        byte_to_u8(sum_rgb[2] / sum_aw),
+                    ]
+                } else {
+                    [0, 0, 0]
+                }
+            } else if best_w > 0.0 && best_w >= gray_w {
+                let mean = [
+                    byte_to_u8(bins_rgb[best][0] / best_w),
+                    byte_to_u8(bins_rgb[best][1] / best_w),
+                    byte_to_u8(bins_rgb[best][2] / best_w),
+                ];
+                let (h, s, _) = rgb_to_hsl(mean[0], mean[1], mean[2]);
+                let box_pixel = [
+                    byte_to_u8(sum_rgb[0] / sum_aw),
+                    byte_to_u8(sum_rgb[1] / sum_aw),
+                    byte_to_u8(sum_rgb[2] / sum_aw),
+                ];
+                let (_, _, l_box) = rgb_to_hsl(box_pixel[0], box_pixel[1], box_pixel[2]);
+                hsl_to_rgb(h, s, l_box)
+            } else if gray_aw > 0.0 {
+                [
+                    byte_to_u8(gray_rgb[0] / gray_aw),
+                    byte_to_u8(gray_rgb[1] / gray_aw),
+                    byte_to_u8(gray_rgb[2] / gray_aw),
+                ]
+            } else if sum_aw > 0.0 {
+                [
+                    byte_to_u8(sum_rgb[0] / sum_aw),
+                    byte_to_u8(sum_rgb[1] / sum_aw),
+                    byte_to_u8(sum_rgb[2] / sum_aw),
+                ]
+            } else {
+                [0, 0, 0]
+            };
+            let alpha = unit_to_u8(sum_aw / cell_area);
+            out.put_pixel(x, y, image::Rgba([rgb[0], rgb[1], rgb[2], alpha]));
+        }
+    }
+    out
+}
+
+/// The expensive prefix of the chain: a content-aware downsampling to the grid
+/// resolution (dominant hue + area luminance, see `hybrid_resample`), then the
+/// stages that resample or blur (auto levels, bilateral simplify, the two
+/// unsharp masks). It depends only on the original image, the grid width and
+/// those four settings, so `apply_image_adjustments` caches it: an LFO
+/// re-renders ~30 times a second and almost always changes a *cheap* parameter
+/// (brightness, contrast, vibrance) while these stay put. `render_suffix`
+/// finishes from here.
 pub(crate) fn render_prefix(original: &DynamicImage, params: &AdjustmentParams) -> DynamicImage {
     let (orig_w, orig_h) = original.dimensions();
 
@@ -584,7 +886,12 @@ pub(crate) fn render_prefix(original: &DynamicImage, params: &AdjustmentParams) 
         .round()
         .clamp(1.0, orig_h.max(1) as f64) as u32;
 
-    let mut img = original.resize_exact(target_w, target_h, image::imageops::FilterType::Nearest);
+    // Native size keeps the original pixels and colour type: no round-trip.
+    let mut img = if target_w == orig_w && target_h == orig_h {
+        original.clone()
+    } else {
+        DynamicImage::ImageRgba8(hybrid_resample(&original.to_rgba8(), target_w, target_h))
+    };
 
     // --- Pattern adjustments (applied at grid scale: they act on the very
     // pixels the synthesizers read, note to note) ---
@@ -1518,5 +1825,201 @@ mod tests {
         // ... and the adjustment really does something on top of the prefix
         let base = render_suffix(&render_prefix(&img, &plain), &plain);
         assert_ne!(cached.to_rgba8().as_raw(), base.to_rgba8().as_raw());
+    }
+
+    // --- Hybrid downsampling ---
+
+    fn solid(w: u32, h: u32, color: [u8; 4]) -> image::RgbaImage {
+        image::RgbaImage::from_pixel(w, h, image::Rgba(color))
+    }
+
+    fn fill_rect(buf: &mut image::RgbaImage, x: u32, y: u32, w: u32, h: u32, color: [u8; 4]) {
+        for yy in y..y + h {
+            for xx in x..x + w {
+                buf.put_pixel(xx, yy, image::Rgba(color));
+            }
+        }
+    }
+
+    fn pixel_luma(p: &image::Rgba<u8>) -> f32 {
+        0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+    }
+
+    /// Circular distance between two hues, in degrees.
+    fn hue_distance(a: f32, b: f32) -> f32 {
+        (a - b).abs().min(360.0 - (a - b).abs())
+    }
+
+    #[test]
+    fn hybrid_keeps_text_contrast_on_white() {
+        // A quarter of a white cell is black: the cell must keep the dark
+        // average (Nearest could pick a white pixel and erase the stroke).
+        let mut src = solid(8, 8, [250, 250, 250, 255]);
+        fill_rect(&mut src, 0, 0, 4, 4, [20, 20, 20, 255]);
+        let out = hybrid_resample(&src, 1, 1);
+        let p = out.get_pixel(0, 0);
+
+        assert!(
+            (pixel_luma(p) - 192.5).abs() <= 2.0,
+            "luma {}",
+            pixel_luma(p)
+        );
+        // All pixels are achromatic, so is the cell.
+        assert_eq!(chroma_u8(p[0], p[1], p[2]), 0);
+    }
+
+    #[test]
+    fn hybrid_does_not_invent_a_hue_between_complementaries() {
+        // Half red, half green: an RGB average would land on yellow (~60°),
+        // a note neither half plays.
+        let mut src = solid(8, 8, [220, 20, 20, 255]);
+        fill_rect(&mut src, 4, 0, 4, 8, [20, 220, 20, 255]);
+        let out = hybrid_resample(&src, 1, 1);
+        let p = out.get_pixel(0, 0);
+        let (h, s, _) = rgb_to_hsl(p[0], p[1], p[2]);
+
+        assert!(s > 0.4, "saturation {s}");
+        assert!(
+            hue_distance(h, 0.0).min(hue_distance(h, 120.0)) <= 12.0,
+            "hue {h} is a blend"
+        );
+    }
+
+    #[test]
+    fn hybrid_keeps_the_dominant_hue_and_the_area_luminance() {
+        // 75 % red, 25 % green: the hue is red's, the lightness is the area
+        // average's (box mean = (155, 70, 20), HSL L = 0.343).
+        let mut src = solid(8, 8, [200, 20, 20, 255]);
+        fill_rect(&mut src, 0, 0, 8, 2, [20, 220, 20, 255]);
+        let out = hybrid_resample(&src, 1, 1);
+        let p = out.get_pixel(0, 0);
+        let (h, s, l) = rgb_to_hsl(p[0], p[1], p[2]);
+        let box_l = (155.0 + 20.0) / 2.0 / 255.0;
+
+        assert!(hue_distance(h, 0.0) <= 10.0, "hue {h}");
+        assert!(s > 0.4, "saturation {s}");
+        assert!((l - box_l).abs() < 0.02, "lightness {l} vs {box_l}");
+    }
+
+    #[test]
+    fn hybrid_preserves_alpha_and_does_not_darken_transparent_edges() {
+        // Fully transparent red on the left, opaque blue on the right: the
+        // alpha becomes 128 and the colour stays the blue, not a dark mix.
+        let mut src = solid(8, 8, [255, 0, 0, 0]);
+        fill_rect(&mut src, 4, 0, 4, 8, [10, 20, 240, 255]);
+        let out = hybrid_resample(&src, 1, 1);
+        let p = out.get_pixel(0, 0);
+
+        assert!((p[3] as i32 - 128).abs() <= 1, "alpha {}", p[3]);
+        assert!(p[2] > 200 && p[0] < 60, "colour {:?}", p);
+    }
+
+    #[test]
+    fn hybrid_is_the_identity_at_native_size() {
+        let mut src = image::RgbaImage::new(7, 5);
+        for (x, y, p) in src.enumerate_pixels_mut() {
+            *p = image::Rgba([(x * 31) as u8, (y * 47) as u8, 240, 255]);
+        }
+        // A near-white pixel would drift through an HSL round-trip.
+        src.put_pixel(0, 0, image::Rgba([248, 248, 250, 255]));
+
+        assert_eq!(hybrid_resample(&src, 7, 5).as_raw(), src.as_raw());
+    }
+
+    #[test]
+    fn hybrid_preserves_a_uniform_colour() {
+        let src = solid(6, 4, [37, 89, 211, 255]);
+        let out = hybrid_resample(&src, 3, 2);
+        for p in out.pixels() {
+            for (channel, out_channel) in p.0.iter().zip([37u8, 89, 211, 255].iter()) {
+                assert!(channel.abs_diff(*out_channel) <= 1, "colour {:?}", p);
+            }
+        }
+    }
+
+    #[test]
+    fn hybrid_keeps_grey_cells_grey() {
+        // Grey text on white: the cell must stay achromatic and keep the area
+        // average, not a brightness-weighted blur.
+        let mut src = solid(8, 8, [245, 245, 245, 255]);
+        fill_rect(&mut src, 0, 0, 4, 4, [40, 40, 40, 255]);
+        let out = hybrid_resample(&src, 1, 1);
+        let p = out.get_pixel(0, 0);
+
+        assert_eq!(p[0], p[1]);
+        assert_eq!(p[1], p[2]);
+        assert!((p[0] as f32 - 193.75).abs() <= 2.0, "grey {}", p[0]);
+    }
+
+    #[test]
+    fn hybrid_derives_the_grid_height_from_the_aspect_ratio() {
+        let src = DynamicImage::ImageRgba8(solid(7, 5, [10, 20, 30, 255]));
+        let out = render_prefix(&src, &split_params(3));
+        assert_eq!(out.dimensions(), (3, 2));
+    }
+
+    #[test]
+    fn the_prefix_uses_the_hybrid_grid() {
+        let mut src = solid(8, 8, [220, 20, 20, 255]);
+        fill_rect(&mut src, 4, 0, 4, 8, [20, 220, 20, 255]);
+        let out = render_prefix(&DynamicImage::ImageRgba8(src), &split_params(1));
+        assert_eq!(out.dimensions(), (1, 1));
+
+        let rgba = out.to_rgba8();
+        let p = rgba.get_pixel(0, 0);
+        let (h, _, _) = rgb_to_hsl(p[0], p[1], p[2]);
+        assert!(
+            hue_distance(h, 0.0).min(hue_distance(h, 120.0)) <= 12.0,
+            "hue {h} is a blend"
+        );
+    }
+
+    #[test]
+    fn hybrid_is_stable_across_neighbouring_widths() {
+        // A one-pixel red/green checker must only ever yield red or green,
+        // whatever the column count (no yellow, no grey). The cells stay above
+        // the tiny-cell threshold, so the hue vote runs.
+        let mut src = solid(32, 32, [220, 20, 20, 255]);
+        for y in 0..32 {
+            for x in 0..32 {
+                if (x + y) % 2 == 0 {
+                    src.put_pixel(x, y, image::Rgba([20, 220, 20, 255]));
+                }
+            }
+        }
+        for width in [4u32, 5] {
+            let height = ((32.0 * width as f64 / 32.0).round() as u32).max(1);
+            let out = hybrid_resample(&src, width, height);
+            for p in out.pixels() {
+                let (h, s, _) = rgb_to_hsl(p[0], p[1], p[2]);
+                if s < 0.2 {
+                    continue;
+                }
+                assert!(
+                    hue_distance(h, 0.0).min(hue_distance(h, 120.0)) <= 15.0,
+                    "width {width}: hue {h}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hybrid_uses_the_area_average_on_tiny_cells() {
+        // Cells of at most 16 source pixels skip the vote (performance on fine
+        // grids): a red/green checker then averages to yellow (~60°). This is
+        // the documented trade-off below the tiny-cell threshold.
+        let mut src = solid(8, 8, [220, 20, 20, 255]);
+        for y in 0..8 {
+            for x in 0..8 {
+                if (x + y) % 2 == 0 {
+                    src.put_pixel(x, y, image::Rgba([20, 220, 20, 255]));
+                }
+            }
+        }
+        let out = hybrid_resample(&src, 2, 2);
+        let p = out.get_pixel(0, 0);
+        let (h, s, _) = rgb_to_hsl(p[0], p[1], p[2]);
+        assert!(hue_distance(h, 60.0) <= 10.0, "hue {h}");
+        assert!(s > 0.2, "saturation {s}");
     }
 }

@@ -10,7 +10,7 @@ Wysiwyl est une application desktop Tauri qui transforme une image en musique : 
 
 ### Image
 - Chargement via une boîte de dialogue native ; aperçu avec bascule original/traité.
-- Grille de pixels : nombre de colonnes (slider logarithmique, hauteur déduite du ratio d'aspect) ; réduire la grille rogne les zones.
+- Grille de pixels : nombre de colonnes (slider logarithmique, hauteur déduite du ratio d'aspect) ; réduire la grille rogne les zones. Chaque cellule conserve sa teinte dominante et sa luminance moyenne : le texte fin reste lisible et les détails saturés gardent leur hauteur au lieu d'être délavés.
 - Réglages : luminosité, contraste, vibrance, postérisation, texture, clarté, simplification et auto-niveaux, plus le tramage Floyd–Steinberg. Quand il est actif, les curseurs Simplification et Postérisation pilotent sa diffusion et ses niveaux, et le basculement du toggle inverse les deux curseurs pour garder une logique cohérente entre les modes. Double-cliquez sur un curseur pour le réinitialiser.
 - Rotation (par pas de 90°), recadrage (libre ou 1:1 / 4:3 / 3:2 / 16:9), rotation fine et perspective ; zoom/pan de l'aperçu à la molette et au glisser.
 - Pendant qu'un synthé joue, les contrôles structurels (chargement, rotation, recadrage, transformation, grille) se verrouillent ; les réglages de valeurs restent modifiables et s'appliquent au pas suivant.
