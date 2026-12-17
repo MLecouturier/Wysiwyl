@@ -74,10 +74,13 @@ export function patternRestSteps(steps, pixelCount) {
 // applies the reversal). Muted pixels count too — a silence occupies the
 // duration of the note it would have played.
 //
-// `pattern` (the synth's play pattern) adds one step unit per rest: a rest
-// sounds nothing but still consumes one step of the synth's own tempo, so it
-// lengthens the pass exactly like a note of length 1.
-export function zonesTotalBeats(zones, processedPixels, lengthsBeats, ratio, pattern = null) {
+// `pattern` (the synth's play pattern) adds one step per rest: a rest sounds
+// nothing but still consumes one step of the synth's own tempo. `patternStep`
+// is that step's duration in beats: the play pattern's single length while it
+// drives the reading (every step lasts it, rests included), one beat otherwise
+// (the backend's historical fixed step). It lengthens the pass exactly like a
+// played pixel would.
+export function zonesTotalBeats(zones, processedPixels, lengthsBeats, ratio, pattern = null, patternStep = 1) {
     if (!processedPixels || zones.length === 0 || lengthsBeats.length === 0) return 0;
     const n = lengthsBeats.length;
     const { width: pw, rgba } = processedPixels;
@@ -97,7 +100,7 @@ export function zonesTotalBeats(zones, processedPixels, lengthsBeats, ratio, pat
             }
         }
     }
-    if (pattern?.enabled) total += patternRestSteps(pattern.steps, pixels);
+    if (pattern?.enabled) total += patternRestSteps(pattern.steps, pixels) * patternStep;
     return total / (ratio || 1);
 }
 

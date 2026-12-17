@@ -4,9 +4,10 @@ use crate::locks::MutexExt;
 use crate::metronome::{remapped_cursor, MetronomeState};
 use crate::midi::{ProgramEvent, VolumeEvent};
 use crate::state::{
-    normalize_note_lengths, normalize_tempo_ratio, AccentLevel, ImageState, LaunchQuantize,
-    MidiState, NoteLength, NoteMapping, PlayPattern, ProgramState, ReadingDirection, Scale, Synth,
-    SynthMode, SynthPlaybackState, SynthState, SynthStateEvent, SynthView, Zone,
+    normalize_note_lengths, normalize_tempo_ratio, shortest_note_length, AccentLevel, ImageState,
+    LaunchQuantize, MidiState, NoteLength, NoteMapping, PlayPattern, ProgramState,
+    ReadingDirection, Scale, Synth, SynthMode, SynthPlaybackState, SynthState, SynthStateEvent,
+    SynthView, Zone,
 };
 use crate::zone::normalize_zones;
 use serde::Serialize;
@@ -1029,6 +1030,28 @@ pub fn set_synth_note_lengths(
     }
 }
 
+/// Sets the play pattern's single step length: while the pattern drives the
+/// reading every step — rests included — lasts that long, and the pixel's
+/// brightness no longer picks a duration (so the reversed mapping has nothing
+/// to reverse and the legato tie nothing to distinguish). Stored apart from
+/// the normal note lengths, which this command never touches: they come back
+/// exactly as they were when the pattern goes off.
+#[tauri::command]
+pub fn set_synth_pattern_length(
+    id: u32,
+    length: NoteLength,
+    state: State<SynthState>,
+) -> Result<(), AppError> {
+    let mut synths = state.synths.lock_safe();
+    match synths.get_mut(&id) {
+        Some(synth) => {
+            synth.config.pattern_length = Some(length);
+            Ok(())
+        }
+        None => Err(synth_not_found(id)),
+    }
+}
+
 #[tauri::command]
 pub fn set_synth_note_length_reversed(
     id: u32,
@@ -1359,6 +1382,13 @@ fn store_play_pattern(
         sections,
     };
     synth.config.play_pattern = pattern.clone();
+    // First activation of the pattern pins its single step length to the
+    // shortest enabled one (the front computes and displays the same value);
+    // later activations keep it, so the pattern's length survives a round trip
+    // through normal mode. The enabled lengths themselves are never touched.
+    if enabled && synth.config.pattern_length.is_none() {
+        synth.config.pattern_length = Some(shortest_note_length(&synth.config.note_lengths));
+    }
     if reset {
         synth.playback.pattern_step = 0;
     } else if !pattern.steps.is_empty() {
@@ -1890,6 +1920,30 @@ mod tests {
         // past the new length)
         store_play_pattern(&mut synth, true, vec![true; 8], 2, 4).unwrap();
         assert_eq!(synth.playback.pattern_step, 0);
+    }
+
+    #[test]
+    fn the_first_activation_pins_the_pattern_length_to_the_shortest_one() {
+        let mut synth = Synth::new(1);
+        synth.config.note_lengths = vec![NoteLength::Whole, NoteLength::Eighth];
+        assert_eq!(synth.config.pattern_length, None);
+
+        // First activation: the shortest enabled length is stored, and the
+        // normal set is left untouched.
+        store_play_pattern(&mut synth, true, vec![true; 4], 1, 4).unwrap();
+        assert_eq!(synth.config.pattern_length, Some(NoteLength::Eighth));
+        assert_eq!(
+            synth.config.note_lengths,
+            vec![NoteLength::Whole, NoteLength::Eighth]
+        );
+
+        // Later activations keep it, even after the normal set changed
+        // meanwhile (the pattern length is never recomputed).
+        synth.config.play_pattern.enabled = false;
+        synth.config.note_lengths = vec![NoteLength::Sixteenth];
+        store_play_pattern(&mut synth, true, vec![true; 4], 1, 4).unwrap();
+        assert_eq!(synth.config.pattern_length, Some(NoteLength::Eighth));
+        assert_eq!(synth.config.note_lengths, vec![NoteLength::Sixteenth]);
     }
 
     #[test]

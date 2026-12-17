@@ -94,6 +94,22 @@ pub enum NoteLength {
     Sixteenth,
 }
 
+impl NoteLength {
+    /// Position of the length on the binary scale, shortest first (0 =
+    /// sixteenth … 4 = whole). The enum carries no natural order; this is the
+    /// ranking used to pick the shortest enabled length, which doubles as the
+    /// play pattern's default step length.
+    fn rank(self) -> u8 {
+        match self {
+            NoteLength::Sixteenth => 0,
+            NoteLength::Eighth => 1,
+            NoteLength::Quarter => 2,
+            NoteLength::Half => 3,
+            NoteLength::Whole => 4,
+        }
+    }
+}
+
 /// Direction in which the playhead travels over the pixel sequence. The
 /// sequence is built accordingly: line by line for the horizontal
 /// directions, column by column for the vertical ones, and a spiral
@@ -924,6 +940,14 @@ pub struct SynthConfig {
     /// historical behaviour); its length is a whole number of sections of N
     /// steps (N = global numerator) and never exceeds 16.
     pub play_pattern: PlayPattern,
+    /// Play pattern: the duration of every step — rests included — while the
+    /// pattern drives the reading, kept independently of `note_lengths`.
+    /// `None` = never picked: the shortest enabled length is used and the
+    /// first activation pins it (see `pattern_length_or_shortest`). Leaving
+    /// the pattern restores `note_lengths` exactly, so the two selections
+    /// never overwrite each other.
+    #[serde(default)]
+    pub pattern_length: Option<NoteLength>,
 }
 
 /// Default accent pattern (the 4/4 hierarchy): used when a config file or a
@@ -952,6 +976,7 @@ impl Default for SynthConfig {
             note_mapping: NoteMapping::Linear,
             channel_enabled: [true, true, true],
             note_lengths: vec![NoteLength::Quarter],
+            pattern_length: None,
             note_length_reversed: false,
             note_length_ternary: false,
             note_sustain: false,
@@ -1004,6 +1029,16 @@ impl SynthConfig {
     pub fn from_synth(synth: &Synth) -> Self {
         synth.config.clone()
     }
+
+    /// Duration of every step of the play pattern: the length picked for the
+    /// pattern, or — until one has ever been picked (a session or config saved
+    /// before the field existed) — the shortest enabled length. The first
+    /// activation stores it (see `store_play_pattern`), so later activations
+    /// keep it.
+    pub fn pattern_length_or_shortest(&self) -> NoteLength {
+        self.pattern_length
+            .unwrap_or_else(|| shortest_note_length(&self.note_lengths))
+    }
 }
 
 /// Deduplicates the enabled note lengths (keeping their first
@@ -1021,6 +1056,17 @@ pub fn normalize_note_lengths(lengths: &[NoteLength]) -> Vec<NoteLength> {
         out.push(NoteLength::Quarter);
     }
     out
+}
+
+/// The shortest of the given lengths: the play pattern's default step length.
+/// An empty list falls back to a quarter note, exactly like
+/// [`normalize_note_lengths`] (a sanitized list is never empty).
+pub fn shortest_note_length(lengths: &[NoteLength]) -> NoteLength {
+    lengths
+        .iter()
+        .copied()
+        .min_by_key(|length| length.rank())
+        .unwrap_or(NoteLength::Quarter)
 }
 
 /// Volatile playback state of a synth: rebuilt while playing, derived from
@@ -1304,6 +1350,44 @@ mod tests {
         let config: SynthConfig = serde_json::from_str(r#"{"hue_shift": 45}"#).unwrap();
         assert_eq!(config.note_mapping, NoteMapping::Linear);
         assert_eq!(config.hue_shift, 45);
+    }
+
+    #[test]
+    fn the_pattern_length_is_optional_and_falls_back_on_the_shortest_length() {
+        // Sessions and config files written before the play pattern's own
+        // length existed carry no `pattern_length`: the shortest enabled length
+        // is used until the first activation pins it.
+        let legacy: SynthConfig =
+            serde_json::from_str(r#"{"note_lengths": ["whole", "eighth"]}"#).unwrap();
+        assert_eq!(legacy.pattern_length, None);
+        assert_eq!(legacy.pattern_length_or_shortest(), NoteLength::Eighth);
+
+        // Once picked it is kept, whatever the enabled lengths are.
+        let picked = SynthConfig {
+            note_lengths: vec![NoteLength::Whole, NoteLength::Eighth],
+            pattern_length: Some(NoteLength::Half),
+            play_pattern: PlayPattern {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(picked.pattern_length_or_shortest(), NoteLength::Half);
+
+        // The shortest ranking is the binary scale, not the enum order.
+        assert_eq!(
+            shortest_note_length(&[NoteLength::Whole, NoteLength::Sixteenth]),
+            NoteLength::Sixteenth
+        );
+        assert_eq!(shortest_note_length(&[]), NoteLength::Quarter);
+
+        // The sanitizer never moves one selection onto the other.
+        let sanitized = picked.sanitized();
+        assert_eq!(
+            sanitized.note_lengths,
+            vec![NoteLength::Whole, NoteLength::Eighth]
+        );
+        assert_eq!(sanitized.pattern_length, Some(NoteLength::Half));
     }
 
     #[test]

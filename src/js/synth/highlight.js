@@ -145,9 +145,12 @@ export function invalidateHighlight(id) {
 // lengths or more) and drive the reading. With the play pattern on, the steps
 // — rests included — decide the sequence, so a map of the pixel durations would
 // describe a reading the synth does not follow. The card is the source of
-// truth: its note-length buttons and its .play-pattern-on marker.
+// truth: its explicit normal-mode lengths (el._normalLengths, see
+// synth/note-lengths.js; the buttons are only their reflection) and its
+// .play-pattern-on marker.
 function rhythmAvailable(el) {
     if (el.classList.contains('play-pattern-on')) return false;
+    if (Array.isArray(el._normalLengths)) return el._normalLengths.length >= 2;
     return el.querySelectorAll('.note-length-btn.active').length >= 2;
 }
 

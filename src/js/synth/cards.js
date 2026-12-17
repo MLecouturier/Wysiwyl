@@ -34,6 +34,10 @@ import {
     normalizePattern, withEnabled, canAddSection, canRemoveSection, toggleStep,
 } from './play-pattern.js';
 import {
+    normalizeLengths, effectiveLengths, clickLength, patternDisablesControls,
+    resolvePatternLength, isNoteLength,
+} from './note-lengths.js';
+import {
     wireHighlightButton, onSynthActivated, onSynthRemoved, rekeyHighlights,
     invalidateHighlight, refreshHighlightState,
 } from './highlight.js';
@@ -208,6 +212,12 @@ export function applyPlayPattern(el, pattern) {
     }
     renderPlayPattern(el);
     if (!on) clearPlayPatternStep(el.dataset.synthId);
+    // The note lengths follow the mode: the pattern's single step length while
+    // it drives the reading, the normal set otherwise (and the legato/inversion
+    // controls enabled or disabled with it). Called on every path that
+    // reflects a pattern: backend state, session restore, copy, signature
+    // remap and the card's own toggle.
+    renderNoteLengthState(el);
     // Each rest still occupies one step, so the pattern lengthens the reading
     // of the zones: refresh the card's duration. Skipped while the card is
     // still being built (not connected yet) — the creation path sets the
@@ -331,6 +341,49 @@ function setSynthMode(el, mode) {
 function syncLegatoAvailability(el) {
     const sustainOn = el.querySelector('.synth-note-sustain').classList.contains('active');
     el.querySelector('.synth-note-legato').classList.toggle('inactive', !sustainOn);
+}
+
+// Reflects the note-length state on the card — the single place that writes
+// the buttons and the two controls the play pattern makes inert. The card
+// carries the two states explicitly (el._normalLengths / el._patternLength,
+// see synth/note-lengths.js); the DOM is only their reflection, and it shows
+// the state of the mode the synth is in, never a trace of the other one:
+// - normal mode: the enabled set, like before;
+// - play pattern on: only the step length is selected (the normal set is kept
+//   aside and restored as it was when the pattern goes off).
+// The legato tie and the brightness → length inversion are disabled (greyed
+// out, unclickable, `disabled` + `aria-disabled`, with the rule as contextual
+// help) while the pattern drives the reading: every step shares one length,
+// so the tie has nothing to distinguish and the mapping nothing to reverse.
+// Their stored values are untouched.
+function renderNoteLengthState(el) {
+    const patternOn = el.classList.contains('play-pattern-on');
+    const normal = normalizeLengths(el._normalLengths);
+    el._normalLengths = normal;
+    const selected = new Set(effectiveLengths(normal, el._patternLength, patternOn));
+    el.querySelectorAll('.note-length-btn').forEach(btn => {
+        const active = selected.has(btn.dataset.length);
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+    });
+
+    const inert = patternDisablesControls(patternOn);
+    for (const [btn, baseKey, disabledKey, disabled] of [
+        [el.querySelector('.synth-note-legato'), 'synth.noteLegato', 'synth.noteLegatoPattern', inert.legato],
+        [el.querySelector('.synth-reverse-note-length'), 'synth.reverseNoteLength', 'synth.reverseNoteLengthPattern', inert.reverse],
+    ]) {
+        if (!btn) continue;
+        btn.disabled = disabled;
+        btn.setAttribute('aria-disabled', String(disabled));
+        // Kept as a data-i18n hook so a locale change retranslates whichever
+        // text is current (the same pattern as the pattern's section buttons).
+        const key = disabled ? disabledKey : baseKey;
+        btn.dataset.i18nTitle = key;
+        btn.dataset.i18nAriaLabel = key;
+        btn.title = t(key);
+        btn.setAttribute('aria-label', t(key));
+    }
+    syncLegatoAvailability(el);
 }
 
 // Monophonic hue-to-note mappings, in the control's order.
@@ -522,13 +575,12 @@ export function applySynthConfig(el, cfg) {
         const i = Number(btn.dataset.channel);
         btn.classList.toggle('active', !cfg.channel_enabled || !!cfg.channel_enabled[i]);
     });
-    // Note lengths (guarantee at least one active)
-    const lengths = Array.isArray(cfg.note_lengths) && cfg.note_lengths.length > 0
-        ? cfg.note_lengths
-        : ['quarter'];
-    el.querySelectorAll('.note-length-btn').forEach(btn => {
-        btn.classList.toggle('active', lengths.includes(btn.dataset.length));
-    });
+    // Note lengths: two independent states (see synth/note-lengths.js), the
+    // normal set and the play pattern's single step length. Only stored here:
+    // the buttons are rendered from them once the whole card state (play
+    // pattern included) is in place, at the end of this function.
+    el._normalLengths = normalizeLengths(cfg.note_lengths);
+    el._patternLength = isNoteLength(cfg.pattern_length) ? cfg.pattern_length : null;
     el.querySelector('.synth-reverse-note-length').classList.toggle('active', !!cfg.note_length_reversed);
     el.querySelector('.synth-note-length-section').classList.toggle('reversed', !!cfg.note_length_reversed);
     el.querySelector('.synth-note-length-ternary').classList.toggle('active', !!cfg.note_length_ternary);
@@ -896,6 +948,15 @@ export function createSynthElement(id, cfg = null) {
         const enabled = !el.classList.contains('play-pattern-on');
         const pattern = withEnabled(el._playPattern, enabled, playPatternNumerator());
         try {
+            // First activation: the pattern's step length is resolved now — the
+            // shortest of the normal set — and stored, so both sides agree and
+            // the choice survives the next round trip through normal mode
+            // (later activations reuse it, the backend pins it the same way).
+            if (enabled && el._patternLength == null) {
+                const patternLength = resolvePatternLength(el._normalLengths, null);
+                await invoke('set_synth_pattern_length', { id, length: patternLength });
+                el._patternLength = patternLength;
+            }
             applyPlayPattern(el, await persistPlayPattern(pattern));
             appEvents.emit('session-dirty');
         } catch (err) {
@@ -1228,21 +1289,42 @@ export function createSynthElement(id, cfg = null) {
     });
 
     // ---- Note lengths: brightness → duration mapping ----
-    // At least one length must stay enabled: clicking the last remaining
-    // active button does nothing.
+    // The click writes only the state of the mode the card is in (see
+    // synth/note-lengths.js): the normal set, where the last remaining length
+    // cannot be unchecked, or the play pattern's single step length, where the
+    // selection is exclusive and clicking the active one keeps it. The two
+    // states never overwrite each other.
     el.querySelectorAll('.note-length-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            const wasActive = btn.classList.contains('active');
-            if (wasActive && el.querySelectorAll('.note-length-btn.active').length === 1) {
-                return;
+            const patternOn = el.classList.contains('play-pattern-on');
+            const before = el._patternLength ?? null;
+            const next = clickLength({
+                normalLengths: el._normalLengths,
+                patternLength: el._patternLength,
+                patternEnabled: patternOn,
+            }, btn.dataset.length);
+            el._normalLengths = next.normalLengths;
+            el._patternLength = next.patternLength;
+            renderNoteLengthState(el);
+            if (patternOn) {
+                // The normal set is left untouched: every step now takes this
+                // single length (rests included) and the backend no longer
+                // looks at the brightness.
+                if (el._patternLength !== before) {
+                    invoke('set_synth_pattern_length', { id, length: el._patternLength })
+                        .catch(err => console.error('Error in set_synth_pattern_length:', err));
+                }
+            } else {
+                sendSynthNoteLengths(id, el);
             }
-            btn.classList.toggle('active');
-            sendSynthNoteLengths(id, el);
             updateZonesLabel(id);
         });
     });
-    // Sync the default state (quarter checked) with the backend
+    // Sync the initial state (the template's quarter note, or the restored
+    // configuration) with the backend, then reflect it: a card built without a
+    // configuration never went through applyPlayPattern.
     sendSynthNoteLengths(id, el);
+    renderNoteLengthState(el);
     el.querySelector('.synth-reverse-note-length').addEventListener('click', (e) => {
         const btn = e.currentTarget;
         const reversed = !btn.classList.contains('active');

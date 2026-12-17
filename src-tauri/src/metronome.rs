@@ -1435,11 +1435,19 @@ fn step_synth_once(
                 step: gate.step,
             }));
         }
+        // A rest still occupies one pattern step: with the pattern on it lasts
+        // the pattern's single length, like every played step (the historical
+        // fixed one-beat step otherwise). The announced step must use it too,
+        // or the visual lead would drift against the sound across a rest.
+        let step_length = pattern_step_length(&synth.config);
         // Keep the visual lead alive across rests: the next step is announced
         // (its play-pattern halo moves ahead of the sound), while the cursor
         // only moves when that step plays a pixel.
-        announce_next_pixel(synth, None, timing, width, height, out);
-        return StepOutcome::default();
+        announce_next_pixel(synth, step_length, timing, width, height, out);
+        return StepOutcome {
+            length: step_length,
+            ..StepOutcome::default()
+        };
     }
 
     let sequence = &synth
@@ -1482,16 +1490,15 @@ fn step_synth_once(
     let velocity = pixel_velocity(r, g, b, a, &synth.config, accent);
     synth.playback.velocity = velocity;
 
-    // Note lengths: when enabled, the pixel's brightness picks a duration
-    // among the enabled lengths and each pixel is played as a distinct
-    // note of that fixed duration (no legato). Empty list = all quarter
-    // notes, i.e. the historical legato behavior. The duration applies
-    // even to muted pixels, so the rhythm structure stays consistent.
-    let note_length = if synth.config.note_lengths.is_empty() {
-        None
-    } else {
-        Some(pick_note_length(&synth.config, brightness_level))
-    };
+    // Note lengths: the pixel's brightness picks a duration among the enabled
+    // lengths and each pixel is played as a distinct note of that fixed
+    // duration (no legato). Empty list = all quarter notes, i.e. the
+    // historical legato behavior. While the play pattern drives the reading,
+    // every step — rests included, see above — takes the pattern's single
+    // length instead and the brightness no longer picks anything. The
+    // duration applies even to muted pixels, so the rhythm structure stays
+    // consistent.
+    let note_length = step_note_length(&synth.config, brightness_level);
 
     // User-configurable note-range bounds (bass, medium, treble) and the
     // pizzicato minimum gate, both from the global configuration snapshot.
@@ -1505,11 +1512,13 @@ fn step_synth_once(
     // scheduled Note Off, so it must force a re-articulation on every pixel:
     // otherwise a run of identical pixels would hold one note instead of
     // plucking each. With note lengths enabled the retrigger is already on,
-    // unless the legato tie is on (identical notes are then held).
+    // unless the legato tie is on (identical notes are then held) — and the
+    // tie is ignored while the play pattern drives the reading, where every
+    // step has the same duration.
     let retrigger = articulation_retrigger(
         note_length.is_some(),
         synth.config.note_sustain,
-        synth.config.note_legato,
+        legato_tie(&synth.config),
         gate_ms,
     );
 
@@ -1775,6 +1784,39 @@ fn length_beats(length: NoteLength, ternary: bool) -> f64 {
     } else {
         base
     }
+}
+
+/// Duration of every step of the play pattern, in the synth's own beats:
+/// `Some` while the pattern drives the reading (its single step length, the
+/// ternary factor included), `None` otherwise. Rests take it too: a pattern
+/// step always lasts the same time, played or not.
+fn pattern_step_length(config: &SynthConfig) -> Option<f64> {
+    config.play_pattern.enabled.then(|| {
+        length_beats(
+            config.pattern_length_or_shortest(),
+            config.note_length_ternary,
+        )
+    })
+}
+
+/// Duration of a played pixel: the pattern's single step length while the play
+/// pattern drives the reading (the brightness then picks no duration, so the
+/// reversed mapping has nothing to map), otherwise the brightness-chosen
+/// length among the enabled ones. `None` = the historical fixed one-beat step
+/// (no note lengths enabled).
+fn step_note_length(config: &SynthConfig, brightness_level: u8) -> Option<f64> {
+    if let Some(step) = pattern_step_length(config) {
+        return Some(step);
+    }
+    (!config.note_lengths.is_empty()).then(|| pick_note_length(config, brightness_level))
+}
+
+/// Whether the legato tie applies: identical consecutive steps are held as one
+/// note only outside the play pattern. Every pattern step has the same
+/// duration, so the tie has nothing to distinguish there; the stored value is
+/// kept and comes back when the pattern goes off.
+fn legato_tie(config: &SynthConfig) -> bool {
+    config.note_legato && !config.play_pattern.enabled
 }
 
 /// Maps the pixel's brightness level (0–127) to a duration among the
@@ -3663,7 +3705,7 @@ pub fn step_synth(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{ChannelVoice, RecordedNote};
+    use crate::state::{ChannelVoice, PlayPattern, RecordedNote};
 
     const BOUNDS: [(u8, u8); 3] = [(21, 47), (48, 71), (72, 108)];
 
@@ -5330,6 +5372,70 @@ mod tests {
         assert_eq!(length_beats(NoteLength::Eighth, true), 1.0 / 3.0);
         assert_eq!(length_beats(NoteLength::Sixteenth, true), 1.0 / 6.0);
         assert_eq!(length_beats(NoteLength::Whole, true), 8.0 / 3.0);
+    }
+
+    #[test]
+    fn the_play_pattern_pins_every_step_to_its_single_length() {
+        // Pattern on: every played step takes the pattern's length, whatever
+        // the brightness — so the reversed mapping has nothing to map.
+        let mut config = SynthConfig {
+            note_lengths: vec![NoteLength::Whole, NoteLength::Sixteenth],
+            pattern_length: Some(NoteLength::Eighth),
+            play_pattern: PlayPattern {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(step_note_length(&config, 0), Some(0.5));
+        assert_eq!(step_note_length(&config, 127), Some(0.5));
+        // A rest lasts the same step as a played pixel
+        assert_eq!(pattern_step_length(&config), step_note_length(&config, 64));
+
+        // The ternary division applies to the single length too
+        config.note_length_ternary = true;
+        assert_eq!(pattern_step_length(&config), Some(1.0 / 3.0));
+
+        // Reversal changes nothing while the pattern drives the reading
+        config.note_length_ternary = false;
+        config.note_length_reversed = true;
+        assert_eq!(step_note_length(&config, 0), Some(0.5));
+        assert_eq!(step_note_length(&config, 127), Some(0.5));
+
+        // Pattern off: the brightness picks among the enabled lengths again
+        config.play_pattern.enabled = false;
+        assert_ne!(step_note_length(&config, 0), step_note_length(&config, 127));
+    }
+
+    #[test]
+    fn a_pattern_without_a_picked_length_uses_the_shortest_enabled_one() {
+        // A session saved before the field existed: the shortest enabled
+        // length becomes the step, exactly what the UI displays.
+        let config = SynthConfig {
+            note_lengths: vec![NoteLength::Whole, NoteLength::Quarter],
+            play_pattern: PlayPattern {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(config.pattern_length, None);
+        assert_eq!(pattern_step_length(&config), Some(1.0));
+    }
+
+    #[test]
+    fn the_legato_tie_is_ignored_while_the_pattern_drives_the_reading() {
+        let mut config = SynthConfig {
+            note_legato: true,
+            ..Default::default()
+        };
+        assert!(legato_tie(&config));
+        config.play_pattern.enabled = true;
+        assert!(!legato_tie(&config));
+        // The stored value is untouched: it comes back with the pattern off
+        assert!(config.note_legato);
+        config.play_pattern.enabled = false;
+        assert!(legato_tie(&config));
     }
 
     #[test]

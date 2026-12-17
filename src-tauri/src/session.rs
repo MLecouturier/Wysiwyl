@@ -1212,6 +1212,7 @@ mod tests {
             steps: vec![true, false, true, false, false, true, false, false],
             sections: 2,
         };
+        synth.config.pattern_length = Some(NoteLength::Half);
 
         let original = SessionSynth {
             id: 7,
@@ -1275,6 +1276,7 @@ mod tests {
         assert_eq!(s.config.chance, synth.config.chance);
         assert_eq!(s.config.chance_probability, synth.config.chance_probability);
         assert_eq!(s.config.play_pattern, synth.config.play_pattern);
+        assert_eq!(s.config.pattern_length, synth.config.pattern_length);
     }
 
     /// A session saved before the play pattern existed loads with the
@@ -1285,6 +1287,13 @@ mod tests {
         let restored: SessionSynth = serde_json::from_str(json).unwrap();
         assert!(!restored.settings.play_pattern.enabled);
         assert_eq!(restored.settings.play_pattern.steps, vec![true]);
+        // The pattern's own length is older still: absent = the shortest
+        // enabled length (resolved lazily, the enabled list being quarter)
+        assert_eq!(restored.settings.pattern_length, None);
+        assert_eq!(
+            restored.settings.pattern_length_or_shortest(),
+            NoteLength::Quarter
+        );
     }
 
     /// An invalid pattern (too long, not a multiple of N, all unchecked,

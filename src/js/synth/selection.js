@@ -8,6 +8,7 @@ import { midiNoteNameHtml } from '../core/utils.js';
 import { configure as configureHistory, scheduleCapture } from './history.js';
 import { registerEscape } from '../core/shortcuts.js';
 import { invalidateHighlight, refreshHighlightState } from './highlight.js';
+import { normalizeLengths } from './note-lengths.js';
 
 // Synth zone editing and persistence: adding/removing selection
 // rectangles, the manual silences (rests), and the commands that push
@@ -156,11 +157,15 @@ export function sendSynthNoteRanges(id, el) {
     invalidateHighlight(id); // the highlighted notes follow the ranges
 }
 
-// Sends the enabled note lengths ("whole", "half", "quarter", "eighth",
-// "sixteenth"). The UI always keeps at least one button active.
+// Sends the normal-mode note lengths ("whole", "half", "quarter", "eighth",
+// "sixteenth"). The card carries the selection explicitly (el._normalLengths,
+// see synth/note-lengths.js); the buttons are only its reflection. The play
+// pattern's own single step length is a separate state, written by its own
+// command: it is never touched here. The UI always keeps at least one length
+// enabled.
 export function sendSynthNoteLengths(id, el) {
-    const lengths = Array.from(el.querySelectorAll('.note-length-btn.active'))
-        .map(btn => btn.dataset.length);
+    const lengths = normalizeLengths(el._normalLengths);
+    el._normalLengths = lengths;
     invoke('set_synth_note_lengths', { id, lengths })
         .catch(err => console.error('Error in set_synth_note_lengths:', err));
     // A single length leaves no nuance to show: the rhythm picture is dropped.

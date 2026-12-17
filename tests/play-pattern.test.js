@@ -10,6 +10,7 @@ import {
     defaultPattern, normalizePattern, withEnabled,
     canAddSection, addSection, canRemoveSection, removeSection, toggleStep,
 } from '../src/js/synth/play-pattern.js';
+import { effectiveLengths } from '../src/js/synth/note-lengths.js';
 
 test('maxSections is floor(16 / N)', () => {
     assert.equal(maxSections(4), 4);
@@ -125,4 +126,21 @@ test('checking an unchecked step adds it without losing the others', () => {
     const toggled = toggleStep(pattern, 4, 2);
     assert.equal(toggled.refused, false);
     assert.deepEqual(toggled.pattern.steps, [true, false, true, false]);
+});
+
+// The play pattern and the note lengths are two independent states: turning
+// the pattern on only changes which set the reading follows (see
+// synth/note-lengths.js), never the normal selection.
+test('toggling the play pattern leaves the note-length selection untouched', () => {
+    const lengths = { normalLengths: ['eighth', 'whole'], patternLength: 'quarter' };
+    const on = withEnabled(defaultPattern(4), true, 4);
+    const off = withEnabled(on, false, 4);
+
+    // Pattern on: the single step length drives the reading, the normal set
+    // is kept aside as it was.
+    assert.deepEqual(effectiveLengths(lengths.normalLengths, lengths.patternLength, on.enabled), ['quarter']);
+    // Back to normal: exactly the set that was there before.
+    assert.deepEqual(effectiveLengths(lengths.normalLengths, lengths.patternLength, off.enabled), ['eighth', 'whole']);
+    // A session/scene without a pattern length falls back on the shortest
+    assert.deepEqual(effectiveLengths(['eighth', 'whole'], null, true), ['eighth']);
 });

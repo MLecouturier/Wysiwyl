@@ -7,6 +7,7 @@ import { applyTranslations, getLocale, t } from '../core/i18n.js';
 import { createStore, synthDisplayNumbers, synthHighlights, synthNames, viewer } from '../core/state.js';
 import { noteLengthBeats, formatDurationClock, zonesTotalBeats } from '../core/timing.js';
 import { midiNoteName, midiNoteNameHtml, parseTempoRatio } from '../core/utils.js';
+import { effectiveLengths } from './note-lengths.js';
 
 // Configurable synth options: the color palette, the note-range bounds
 // and the configured scales, all replaceable at startup from config.json
@@ -786,24 +787,31 @@ let zonesDisplayMode = ZONES_DISPLAY_MODES.includes(storedZonesDisplayMode)
     : 'beats';
 
 // Total duration, in metronome beats, of the pixels a synth will travel
-// over (see core/timing.js for the computation). The enabled lengths are
-// ordered like the backend: darkest band gets the shortest (the longest
-// when reversed).
+// over (see core/timing.js for the computation). The card's explicit note
+// lengths are used (see synth/note-lengths.js): the single play-pattern step
+// length while the pattern drives the reading, the normal set otherwise,
+// ordered like the backend: darkest band gets the shortest (the longest when
+// reversed).
 function synthZonesTotalBeats(id, el) {
     const hi = synthHighlights.get(id);
     if (!hi || !viewer.processedPixels || hi.zones.length === 0) return 0;
 
     const ternary = el.querySelector('.synth-note-length-ternary').classList.contains('active');
-    let lengths = Array.from(el.querySelectorAll('.note-length-btn.active'))
-        .map(btn => noteLengthBeats(btn.dataset.length, ternary));
-    if (lengths.length === 0) lengths = [noteLengthBeats('quarter', ternary)];
+    const patternOn = el.classList.contains('play-pattern-on');
+    const lengths = effectiveLengths(el._normalLengths, el._patternLength, patternOn)
+        .map(key => noteLengthBeats(key, ternary));
     lengths.sort((a, b) => a - b);
     if (el.querySelector('.synth-reverse-note-length').classList.contains('active')) {
         lengths.reverse();
     }
 
     const ratio = parseTempoRatio(el.querySelector('.synth-tempo').value);
-    return zonesTotalBeats(hi.zones, viewer.processedPixels, lengths, ratio, el._playPattern);
+    // Every step of the pattern lasts the step length, rests included; without
+    // it a rest is one beat long (the backend's historical default).
+    return zonesTotalBeats(
+        hi.zones, viewer.processedPixels, lengths, ratio, el._playPattern,
+        patternOn ? lengths[0] : 1,
+    );
 }
 
 // "zones-val" shows the synth's selection summary, in the global display

@@ -146,6 +146,7 @@ pub fn run() {
             synth::set_synth_hue_shift,
             synth::set_synth_note_mapping,
             synth::set_synth_note_lengths,
+            synth::set_synth_pattern_length,
             synth::set_synth_note_length_reversed,
             synth::set_synth_note_length_ternary,
             synth::set_synth_note_sustain,

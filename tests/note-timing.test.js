@@ -120,6 +120,17 @@ test('zonesTotalBeats adds the pattern rests to the reading time', () => {
     assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [1], 1), 2);
 });
 
+test('zonesTotalBeats gives every pattern step, rests included, the step length', () => {
+    // [x x .]: two pixels then a rest, so two played pixels + one rest. In
+    // pattern mode the single enabled length is the step length: 1.5 beats.
+    const pattern = { enabled: true, steps: [true, true, false], sections: 1 };
+    assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [0.5], 1, pattern, 0.5), 1.5);
+    // A whole-note step: 3 steps of four beats each = 12 beats
+    assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [4], 1, pattern, 4), 12);
+    // The step length defaults to one beat when the caller omits it
+    assert.equal(zonesTotalBeats(oneRowZone, twoPixels(), [1], 1, pattern), 3);
+});
+
 test('freqToTicks converts an LFO frequency to metronome beats', () => {
     // 0.5 Hz → 2 s per cycle → 4 beats at 120 BPM
     assert.equal(freqToTicks(0.5, 120), 4);
