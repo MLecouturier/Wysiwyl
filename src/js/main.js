@@ -1526,7 +1526,13 @@ const viewerVisibility = createVisibilityWatcher({ onChange: () => refreshLoopSt
 viewerVisibility.start();
 configureLfo({
     isWindowHidden: () => viewerVisibility.isHidden(),
+    isWindowFocused: () => viewerVisibility.isFocused(),
     isTransportActive: () => anySynthPlaying(),
+    // Hidden or unfocused with the transport running: WebKit may suspend the
+    // frame clock, so the backend takes over as the LFO clock (see
+    // src-tauri/src/heartbeat.rs).
+    setHeartbeat: (enabled) => invoke('set_lfo_heartbeat', { enabled })
+        .catch(err => console.error('Error in set_lfo_heartbeat:', err)),
 });
 appEvents.on('play-state-changed', () => refreshLoopState());
 

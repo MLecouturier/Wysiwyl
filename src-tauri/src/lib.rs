@@ -2,6 +2,7 @@ pub mod config;
 pub mod error;
 pub mod fsutil;
 pub mod gate;
+pub mod heartbeat;
 pub mod highlight;
 pub mod image_processing;
 pub mod locks;
@@ -35,6 +36,7 @@ pub fn run() {
         .manage(updater::PendingUpdate::default())
         .manage(open::PendingOpen::default())
         .manage(recovery::RecoveryState::default())
+        .manage(heartbeat::HeartbeatState::default())
         .manage(ConfigState {
             config: std::sync::Mutex::new(config::AppConfig::default()),
             known_mtime: std::sync::atomic::AtomicU64::new(0),
@@ -162,6 +164,8 @@ pub fn run() {
             // --- Crash recovery (recovery.rs) ---
             recovery::report_session_ui,
             recovery::get_live_session,
+            // --- Hidden-window LFO clock (heartbeat.rs) ---
+            heartbeat::set_lfo_heartbeat,
         ]);
 
     // A webview reload (macOS / iOS) follows the death of its Web Content

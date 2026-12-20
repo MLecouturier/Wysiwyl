@@ -18,6 +18,7 @@ import { sliderToPosterizeLevels, sliderToDitherLevels } from '../core/utils.js'
 import { freqToTicks, ticksToFreq } from '../core/timing.js';
 import { registerEscape } from '../core/shortcuts.js';
 import { appEvents, viewer } from '../core/state.js';
+import { needsBackendClock } from '../core/visibility.js';
 import { currentBpm } from '../audio/metronome.js';
 import { isWheelNotch, getTrackpadThreshold, WHEEL_ACCUM_RESET_MS } from '../audio/stepper.js';
 
@@ -165,12 +166,15 @@ let offsets = new Map();
 const targets = new Map();
 
 // Cross-domain hooks injected by editor.js (the renderer lives there) and by
-// main.js (the viewer visibility and the transport state).
+// main.js (the viewer visibility, the transport state and the hidden-window
+// clock).
 let hooks = {
     requestRefresh: () => {},
     isPaused: () => false,
     isWindowHidden: () => false,
+    isWindowFocused: () => true,
     isTransportActive: () => false,
+    setHeartbeat: () => {},
 };
 export function configureLfo(injected) {
     hooks = { ...hooks, ...injected };
@@ -256,6 +260,7 @@ let loopStart = 0;   // performance.now() when the loop (re)started
 let pausedAt = null; // performance.now() when a hidden page froze the loop
 let lastTime = 0;    // last phase time in seconds (for out-of-loop refreshes)
 let lastRender = 0;  // performance.now() of the last requested render
+let lastFrameAt = 0; // performance.now() of the last animation frame (stall detection)
 
 function anyEnabled() {
     return lfoState.some(s => s.enabled);
@@ -550,6 +555,40 @@ function idlePaused() {
     return hooks.isWindowHidden() && !hooks.isTransportActive();
 }
 
+// True while the modulation is needed but the window cannot be seen (hidden
+// or unfocused): WebKit may then suspend requestAnimationFrame, so the
+// backend heartbeat takes over as the clock (see src-tauri/src/heartbeat.rs).
+function backendClockNeeded() {
+    return needsBackendClock({
+        anyEnabled: anyEnabled(),
+        hidden: hooks.isWindowHidden(),
+        focused: hooks.isWindowFocused(),
+        transportActive: hooks.isTransportActive(),
+    });
+}
+
+// One modulation step at an absolute instant: the phase is computed from the
+// loop origin, so a stalled frame clock never shifts it. `force` skips the
+// render-rate gate: the backend clock ticks at the render rate itself and
+// must not have every other tick swallowed by the gate.
+function tickOnce(ts = performance.now(), { force = false } = {}) {
+    const time = (ts - loopStart) / 1000;
+    lastTime = time;
+    computeOffsets(time);
+    // The graph canvases are invisible while the window is hidden: during
+    // playback only the modulation itself needs to keep running.
+    if (!hooks.isWindowHidden()) drawAll(time);
+
+    if ((force || ts - lastRender >= RENDER_INTERVAL) && hasActiveModulation()) {
+        lastRender = ts;
+        applyBackendTargets(time);
+        // The readouts and ghost thumbs are invisible while hidden; the
+        // modulation of the sound must not wait for them.
+        if (!hooks.isWindowHidden()) updateTargetDisplays(time);
+        if (!hooks.isPaused() && viewer.hasImage && hasActiveImageModulation()) hooks.requestRefresh();
+    }
+}
+
 function loop(ts) {
     rafId = 0;
     if (!anyEnabled()) {
@@ -563,25 +602,24 @@ function loop(ts) {
         redrawGraphs();
         return;
     }
-    const time = (ts - loopStart) / 1000;
-    lastTime = time;
-    computeOffsets(time);
-    // The graph canvases are invisible while the window is hidden: during
-    // playback only the modulation itself needs to keep running.
-    if (!hooks.isWindowHidden()) drawAll(time);
-
-    if (ts - lastRender >= RENDER_INTERVAL && hasActiveModulation()) {
-        lastRender = ts;
-        applyBackendTargets(time);
-        // The readouts and ghost thumbs are invisible while hidden; the
-        // modulation of the sound must not wait for them.
-        if (!hooks.isWindowHidden()) updateTargetDisplays(time);
-        if (!hooks.isPaused() && viewer.hasImage && hasActiveImageModulation()) hooks.requestRefresh();
-    }
+    lastFrameAt = performance.now();
+    tickOnce(ts);
     rafId = requestAnimationFrame(loop);
 }
 
+// Arms or disarms the backend clock, only on transitions. `setHeartbeat` is a
+// no-op unless main.js injects it (the projection window and the tests).
+let heartbeatArmed = false;
+function syncHeartbeat() {
+    const wanted = backendClockNeeded();
+    if (wanted === heartbeatArmed) return;
+    heartbeatArmed = wanted;
+    console.debug(`[wysiwyl] LFO heartbeat ${wanted ? 'on (window hidden or unfocused, transport active)' : 'off'}`);
+    hooks.setHeartbeat(wanted);
+}
+
 function ensureLoop() {
+    syncHeartbeat();
     if (rafId) return;
     if (!anyEnabled()) {
         redrawGraphs();
@@ -605,18 +643,38 @@ function ensureLoop() {
 }
 
 // Applies a visibility or transport change: the loop runs whenever it can be
-// seen or heard, and stops otherwise. Called by the window watcher and on
-// every play-state transition (see main.js).
+// seen or heard, and the backend clock covers the hidden + playing case where
+// the frame clock may be suspended. Called by the window watcher and on every
+// play-state transition (see main.js).
 export function refreshLoopState() {
     if (anyEnabled() && !idlePaused()) {
         ensureLoop();
         return;
     }
+    syncHeartbeat();
     if (!rafId) return;
     pausedAt = performance.now();
     cancelAnimationFrame(rafId);
     rafId = 0;
     redrawGraphs();
+    console.debug('[wysiwyl] LFO loop paused (window hidden or idle)');
+}
+
+// The backend clock: one modulation step per tick while the window is hidden
+// and the transport is active. The phase stays absolute, so switching between
+// this clock and requestAnimationFrame never shifts the modulation.
+//
+// A frame clock that is still running already drives the modulation: forcing
+// a step on top of it would double the backend load for nothing. The clock
+// only forces its own steps once the frame callbacks have stopped (the case
+// this whole module exists for).
+const FRAME_STALL_MS = 100;
+function initHeartbeatListener() {
+    window.__TAURI__.event.listen('lfo-tick', () => {
+        if (!backendClockNeeded()) return;
+        const now = performance.now();
+        tickOnce(now, { force: now - lastFrameAt > FRAME_STALL_MS });
+    }).catch(err => console.error('Error in lfo-tick listener:', err));
 }
 
 // Applies a state change that affects the rendered image: recompute the
@@ -1254,6 +1312,8 @@ export function initLfos() {
     // report it) is one of the visibility signals: the shared loop policy
     // decides whether the modulation may stop (see refreshLoopState).
     document.addEventListener('visibilitychange', () => refreshLoopState());
+
+    initHeartbeatListener();
 
     widgets.forEach((_, i) => syncWidgetState(i));
     ensureLoop();

@@ -60,3 +60,25 @@ test('a failing platform probe keeps the page-only answer', async () => {
     assert.equal(await watcher.probe(), false);
     assert.deepEqual(seen, []);
 });
+
+// The backend clock only runs when the modulation is part of the sound (see
+// src-tauri/src/heartbeat.rs): at least one LFO enabled, the transport active,
+// and the window hidden *or* unfocused (the synchronous signal available at
+// the moment Cmd+H takes the window away).
+import { needsBackendClock } from '../src/js/core/visibility.js';
+
+const BASE = { anyEnabled: true, hidden: false, focused: true, transportActive: true };
+
+test('the backend clock runs while the transport plays and the window is away', () => {
+    assert.equal(needsBackendClock({ ...BASE, hidden: true }), true);
+    assert.equal(needsBackendClock({ ...BASE, hidden: false, focused: false }), true);
+});
+
+test('the backend clock stays off when the window is visible and focused', () => {
+    assert.equal(needsBackendClock(BASE), false);
+});
+
+test('the backend clock needs an LFO and an active transport', () => {
+    assert.equal(needsBackendClock({ ...BASE, anyEnabled: false, hidden: true }), false);
+    assert.equal(needsBackendClock({ ...BASE, transportActive: false, hidden: true }), false);
+});

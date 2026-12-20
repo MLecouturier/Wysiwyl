@@ -14,21 +14,36 @@ export function isHiddenFrom({ documentHidden, visible, minimized }) {
     return !!(documentHidden || visible === false || minimized === true);
 }
 
+// Whether the backend clock must run: at least one LFO is enabled, the
+// transport is active (a synth is playing or armed), and the window is either
+// hidden or has lost the focus. The focus is the synchronous signal available
+// at the very moment the app is hidden (Cmd+H fires the blur before the
+// window is ordered out), so the clock is armed before the page may stop
+// animating. Pure, unit-tested.
+export function needsBackendClock({ anyEnabled, hidden, focused, transportActive }) {
+    if (!anyEnabled || !transportActive) return false;
+    return !!hidden || focused === false;
+}
+
 // Polling interval of the platform state, in milliseconds. A window going
 // away changes little for the app; one probe per second is cheap and catches
 // the states the page itself does not report.
 export const VISIBILITY_POLL_MS = 1000;
 
-// Watches the main window's visibility and calls `onChange(hidden)` whenever
-// it flips. `probe()` is exposed for the tests: the default reader goes
-// through the Tauri window API and falls back to `document.hidden` alone
-// when the API is unavailable (a plain page, the projection window).
+// Watches the main window's visibility and focus, and calls
+// `onChange(hidden)` whenever the visibility flips. `probe()` is exposed for
+// the tests: the default reader goes through the Tauri window API and falls
+// back to `document.hidden` alone when the API is unavailable (a plain page,
+// the projection window).
 export function createVisibilityWatcher({
     onChange = () => {},
     pollMs = VISIBILITY_POLL_MS,
     readPlatform = defaultPlatformState,
 } = {}) {
     let hidden = false;
+    // The main window owns the keyboard at startup: it is focused until the
+    // platform says otherwise.
+    let focused = true;
     let started = false;
 
     async function probe() {
@@ -58,10 +73,19 @@ export function createVisibilityWatcher({
         probeNow();
         setInterval(probeNow, pollMs);
         document.addEventListener('visibilitychange', probeNow);
-        // Showing the window gives it the focus back: probing then (rather
-        // than waiting for the next tick) resumes the modulation at once.
+        // The focus is the only signal that is synchronous with the user's
+        // action: Cmd+H blurs the window before ordering it out, so the
+        // backend clock can be armed before the page stops animating. Losing
+        // the focus also triggers a probe (the window may be visible but
+        // occluded) and a late one, once the platform has settled.
         try {
-            window.__TAURI__.window.getCurrentWindow().onFocusChanged(probeNow);
+            window.__TAURI__.window.getCurrentWindow().onFocusChanged(({ payload: next }) => {
+                const changed = next !== focused;
+                focused = next;
+                if (changed) onChange(hidden);
+                probeNow();
+                if (!next) setTimeout(probeNow, 150);
+            });
         } catch {
             // No window API (a plain page): the page event is all we have.
         }
@@ -71,6 +95,7 @@ export function createVisibilityWatcher({
         start,
         probe,
         isHidden: () => hidden,
+        isFocused: () => focused,
     };
 }
 

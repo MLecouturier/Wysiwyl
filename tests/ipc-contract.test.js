@@ -192,6 +192,7 @@ const EVENT_PAYLOADS = {
             'scales', 'wheel_trackpad_threshold', 'cursor_lead_ms', 'undo_depth'],
     },
     'midi-ports-changed': { struct: null, keys: [] }, // unit payload (): only a wake-up
+    'lfo-tick': { struct: null, keys: [] }, // hidden-window LFO clock (heartbeat.rs)
     'midi-program': { struct: 'ProgramEvent', keys: ['port', 'channel', 'program'] },
     'midi-volume': { struct: 'VolumeEvent', keys: ['port', 'channel', 'volume'] },
     'metronome-sync': { struct: 'MetronomeSync', keys: ['synced', 'bpm'] },
