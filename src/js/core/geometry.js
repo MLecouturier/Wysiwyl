@@ -179,6 +179,141 @@ export function mergeZones(baseZones, addedZones) {
     return rebuildZones([...baseZones, ...addedZones], cells);
 }
 
+// Rebuilds a zone list from a grid mask: the run-based counterpart of
+// `rebuildZones`, used by the selection tools. It never materializes a
+// "col,row" key (a full-grid selection used to allocate millions of
+// strings), only row intervals and typed arrays.
+//
+// The semantics are exactly `rebuildZones`'s:
+// - components are 4-connected (edge adjacency, a corner touch is not
+//   contiguous);
+// - a component inherits the smallest order among the old zones it touches
+//   (a fusion keeps the eldest, fragments of a split zone keep the parent's);
+// - a genuinely new component takes a fresh order, consumed in the order its
+//   cells were *discovered* by the gesture — `regionRank` carries that
+//   insertion order (row-major for a rectangle, interior then boundary for a
+//   lasso, DFS for the adjacent wand), so the zone-by-zone reading order is
+//   unchanged;
+// - the result is sorted canonically (order, top-left).
+export function zonesFromMask(oldZones, mask, width, height, regionRank = null) {
+    // Result intervals: the mask's maximal runs, row by row.
+    const intervals = [];
+    const byRow = new Array(height);
+    for (let row = 0; row < height; row++) {
+        const base = row * width;
+        let col = 0;
+        while (col < width) {
+            while (col < width && !mask[base + col]) col++;
+            if (col >= width) break;
+            const x0 = col;
+            while (col < width && mask[base + col]) col++;
+            const interval = { y: row, x0, x1: col - 1, order: null, rank: null, index: intervals.length };
+            intervals.push(interval);
+            (byRow[row] ??= []).push(interval);
+        }
+    }
+    if (intervals.length === 0) return [];
+
+    // Old zones: tag the result intervals they still cover with their order.
+    for (const zone of oldZones) {
+        const order = Number.isFinite(zone?.order) ? zone.order : 0;
+        for (const run of zone.runs) {
+            const rowIntervals = byRow[run.y];
+            if (!rowIntervals) continue;
+            const x0 = Math.max(0, Math.min(run.x0, run.x1));
+            const x1 = Math.min(width - 1, Math.max(run.x0, run.x1));
+            if (x1 < x0) continue;
+            for (const interval of rowIntervals) {
+                if (interval.x1 < x0 || interval.x0 > x1) continue;
+                if (interval.order === null || order < interval.order) interval.order = order;
+            }
+        }
+    }
+
+    // New cells: the smallest insertion index per interval decides the
+    // discovery order of the components it takes part in.
+    if (regionRank) {
+        for (const interval of intervals) {
+            const base = interval.y * width;
+            for (let col = interval.x0; col <= interval.x1; col++) {
+                const rank = regionRank[base + col];
+                if (rank >= 0 && (interval.rank === null || rank < interval.rank)) interval.rank = rank;
+            }
+        }
+    }
+
+    // 4-connected components: intervals of consecutive rows that share a
+    // column are the same component.
+    const parent = new Int32Array(intervals.length);
+    for (let i = 0; i < intervals.length; i++) parent[i] = i;
+    const find = (i) => {
+        let root = i;
+        while (parent[root] !== root) root = parent[root];
+        while (parent[i] !== root) {
+            const next = parent[i];
+            parent[i] = root;
+            i = next;
+        }
+        return root;
+    };
+    const union = (a, b) => {
+        const ra = find(a), rb = find(b);
+        if (ra !== rb) parent[rb] = ra;
+    };
+    for (let row = 1; row < height; row++) {
+        const above = byRow[row - 1];
+        const current = byRow[row];
+        if (!above || !current) continue;
+        let i = 0, j = 0;
+        while (i < above.length && j < current.length) {
+            const a = above[i], b = current[j];
+            if (a.x1 < b.x0) i++;
+            else if (b.x1 < a.x0) j++;
+            else {
+                union(a.index, b.index);
+                if (a.x1 < b.x1) i++;
+                else j++;
+            }
+        }
+    }
+
+    // Aggregate: one component per root, with its inherited order, its
+    // discovery rank and its runs.
+    const components = new Map();
+    for (const interval of intervals) {
+        const root = find(interval.index);
+        let component = components.get(root);
+        if (!component) {
+            component = { order: null, rank: null, runs: [] };
+            components.set(root, component);
+        }
+        if (interval.order !== null && (component.order === null || interval.order < component.order)) {
+            component.order = interval.order;
+        }
+        if (interval.rank !== null && (component.rank === null || interval.rank < component.rank)) {
+            component.rank = interval.rank;
+        }
+        component.runs.push({ y: interval.y, x0: interval.x0, x1: interval.x1 });
+    }
+
+    // Fresh orders, consumed in discovery order (the zone-by-zone reading
+    // order of the new components follows the gesture exactly).
+    const fresh = [...components.values()].filter(component => component.order === null);
+    fresh.sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER));
+    for (const component of fresh) component.order = nextZoneOrder();
+
+    const zones = [];
+    for (const component of components.values()) {
+        component.runs.sort((a, b) => a.y - b.y || a.x0 - b.x0);
+        zones.push({ order: component.order, runs: component.runs });
+    }
+    zones.sort((a, b) => {
+        const ta = a.runs[0], tb = b.runs[0];
+        return a.order - b.order || ta.y - tb.y || ta.x0 - tb.x0;
+    });
+    return zones;
+}
+
 // Shared zone rendering for the main viewer and the projection mirror
 // window. Pure drawing helpers only: no app state, no event handling —
 // both windows own their own state and canvases, and feed them to these
@@ -279,7 +414,9 @@ export function zoomAtPoint(base, current, viewX, viewY, newZoom, viewW, viewH) 
 }
 
 // Builds the set of selected cells from zones (connected components
-// stored as runs): "col,row" keys, one per covered cell.
+// stored as runs): "col,row" keys, one per covered cell. Kept for the small
+// paths (copy/merge, tests); the selection tools work on masks instead
+// (see synth/cell-mask.js), never on one key per cell.
 export function cellSetFromZones(zones) {
     const cells = new Set();
     for (const z of zones) {
@@ -292,96 +429,191 @@ export function cellSetFromZones(zones) {
     return cells;
 }
 
-// Draws the single outline of a cell set: every cell edge that doesn't
-// touch another selected cell is traced, producing one closed contour
-// per connected component — the irregular shape of the lasso instead of
-// the seams of the internal rectangles. Edge segments are merged into
-// runs (horizontal and vertical) to keep the number of path operations
-// low on large selections.
-export function strokeCellOutline(ctx, cellSet, offsetX, offsetY, cellW, cellH) {
+// Union of a zone list as merged row intervals: rows[y] = [{ x0, x1 }].
+// Runs of different components that touch in a row are fused, so the
+// resulting contour never shows a seam inside the selection. This is the
+// string-free replacement of `cellSetFromZones` for drawing.
+export function zoneIntervals(zones, width, height) {
+    const rows = new Array(height);
+    for (const zone of zones) {
+        for (const run of zone.runs) {
+            if (run.y < 0 || run.y >= height) continue;
+            const x0 = Math.max(0, Math.min(run.x0, run.x1));
+            const x1 = Math.min(width - 1, Math.max(run.x0, run.x1));
+            if (x1 < x0) continue;
+            (rows[run.y] ??= []).push({ x0, x1 });
+        }
+    }
+    for (let y = 0; y < height; y++) {
+        const list = rows[y];
+        if (!list || list.length < 2) continue;
+        list.sort((a, b) => a.x0 - b.x0);
+        const merged = [list[0]];
+        for (let i = 1; i < list.length; i++) {
+            const last = merged[merged.length - 1];
+            if (list[i].x0 <= last.x1 + 1) last.x1 = Math.max(last.x1, list[i].x1);
+            else merged.push(list[i]);
+        }
+        rows[y] = merged;
+    }
+    return rows;
+}
+
+// Intersection of two run lists (both in RLE form), as runs. Used to clip the
+// silences to the selection without enumerating cells.
+export function intersectZoneRuns(a, b, width, height) {
+    const left = zoneIntervals(a, width, height);
+    const right = zoneIntervals(b, width, height);
+    const out = [];
+    for (let y = 0; y < height; y++) {
+        const la = left[y], lb = right[y];
+        if (!la || !lb) continue;
+        let i = 0, j = 0;
+        while (i < la.length && j < lb.length) {
+            const x0 = Math.max(la[i].x0, lb[j].x0);
+            const x1 = Math.min(la[i].x1, lb[j].x1);
+            if (x0 <= x1) out.push({ y, x0, x1 });
+            if (la[i].x1 < lb[j].x1) i++;
+            else j++;
+        }
+    }
+    return out;
+}
+
+// Draws one row interval as a rectangle inside the viewer.
+export function fillIntervals(ctx, rows, offsetX, offsetY, cellW, cellH) {
+    for (let y = 0; y < rows.length; y++) {
+        const list = rows[y];
+        if (!list) continue;
+        const top = offsetY + y * cellH;
+        for (const iv of list) {
+            ctx.fillRect(offsetX + iv.x0 * cellW, top, (iv.x1 - iv.x0 + 1) * cellW, cellH);
+        }
+    }
+}
+
+// Traces the union outline of row intervals: every cell edge that does not
+// touch another covered cell, with the horizontal edges merged into spans.
+// Geometrically identical to the historical per-cell trace (one closed
+// contour per component, the irregular shape of a lasso included) for a
+// fraction of the path operations.
+export function strokeIntervals(ctx, rows, offsetX, offsetY, cellW, cellH) {
     ctx.beginPath();
-    // Horizontal edges: between (col,row) and its top neighbor
-    for (const key of cellSet) {
-        const [col, row] = key.split(',').map(Number);
-        const x = offsetX + col * cellW;
-        const y = offsetY + row * cellH;
-        if (!cellSet.has(`${col},${row - 1}`)) {
-            ctx.moveTo(x, y);
-            ctx.lineTo(x + cellW, y);
-        }
-        if (!cellSet.has(`${col},${row + 1}`)) {
-            ctx.moveTo(x, y + cellH);
-            ctx.lineTo(x + cellW, y + cellH);
-        }
-        if (!cellSet.has(`${col - 1},${row}`)) {
-            ctx.moveTo(x, y);
-            ctx.lineTo(x, y + cellH);
-        }
-        if (!cellSet.has(`${col + 1},${row}`)) {
-            ctx.moveTo(x + cellW, y);
-            ctx.lineTo(x + cellW, y + cellH);
+    for (let y = 0; y < rows.length; y++) {
+        const list = rows[y];
+        if (!list) continue;
+        const above = y > 0 ? rows[y - 1] : null;
+        const below = y + 1 < rows.length ? rows[y + 1] : null;
+        const top = offsetY + y * cellH;
+        const bottom = top + cellH;
+        for (const iv of list) {
+            emitHorizontalGaps(ctx, above, iv, top, offsetX, cellW);
+            emitHorizontalGaps(ctx, below, iv, bottom, offsetX, cellW);
+            const left = offsetX + iv.x0 * cellW;
+            const right = offsetX + (iv.x1 + 1) * cellW;
+            ctx.moveTo(left, top);
+            ctx.lineTo(left, bottom);
+            ctx.moveTo(right, top);
+            ctx.lineTo(right, bottom);
         }
     }
     ctx.stroke();
 }
 
-// Draws one synth's zones onto a canvas: light fill of every zone rect
-// (the image stays readable underneath), single outline of the union's
-// contours, then the mute marks — a semi-transparent black veil (readable
-// at any cell size) topped with the rest glyph in the synth's color when
-// cells are large enough for it to read (below ~9px it would turn into a
-// colored blur). muteCells accepts a Set or an array of "col,row" keys
-// (the mirror window receives it as a plain array through the IPC).
-export function drawZones(ctx, layout, { color, zones, muteCells }) {
-    const { offsetX, offsetY, cellW, cellH } = layout;
+// Emits the parts of one interval's top (or bottom) edge that the row on the
+// other side does not cover.
+function emitHorizontalGaps(ctx, neighbour, interval, y, offsetX, cellW) {
+    const edge = (x0, x1) => {
+        ctx.moveTo(offsetX + x0 * cellW, y);
+        ctx.lineTo(offsetX + (x1 + 1) * cellW, y);
+    };
+    if (!neighbour || neighbour.length === 0) {
+        edge(interval.x0, interval.x1);
+        return;
+    }
+    let x = interval.x0;
+    for (const other of neighbour) {
+        if (other.x1 < x) continue;
+        if (other.x0 > interval.x1) break;
+        if (other.x0 > x) edge(x, other.x0 - 1);
+        x = Math.max(x, other.x1 + 1);
+        if (x > interval.x1) break;
+    }
+    if (x <= interval.x1) edge(x, interval.x1);
+}
+
+// Per-row intervals of a run list already in RLE form ({ y, x0, x1 }).
+function runsToIntervals(runs, height) {
+    const rows = new Array(height);
+    for (const run of runs) (rows[run.y] ??= []).push({ x0: run.x0, x1: run.x1 });
+    return rows;
+}
+
+// Draws one synth's zones onto a canvas: light fill of every zone run (the
+// image stays readable underneath), single outline of the union's contours,
+// then the mute marks — a semi-transparent black veil (readable at any cell
+// size) topped with the rest glyph in the synth's color when cells are large
+// enough for it to read (below ~9px it would turn into a colored blur).
+// `muteZones` is the synth's silence RLE, clipped to `zones` here (silences
+// always live inside the selection).
+export function drawZones(ctx, layout, { color, zones, muteZones }) {
+    const { offsetX, offsetY, cellW, cellH, gridW, gridH } = layout;
+    const rows = zoneIntervals(zones, gridW, gridH);
 
     ctx.save();
 
-    // Light fill of every zone run: the image stays readable underneath
+    // Light fill of the selection union: the image stays readable underneath.
     ctx.globalAlpha = 0.3;
     ctx.fillStyle = color;
-    for (const z of zones) {
-        for (const r of z.runs) {
-            ctx.fillRect(
-                offsetX + r.x0 * cellW,
-                offsetY + r.y * cellH,
-                (r.x1 - r.x0 + 1) * cellW,
-                cellH
-            );
-        }
-    }
+    fillIntervals(ctx, rows, offsetX, offsetY, cellW, cellH);
 
-    // Single outline of the selection's union: one closed contour per
-    // connected component, showing the actual shape (lasso included)
-    // instead of the seams of the internal rectangles.
-    const cells = cellSetFromZones(zones);
-    if (cells.size > 0) {
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.5;
-        strokeCellOutline(ctx, cells, offsetX, offsetY, cellW, cellH);
-    }
+    // Single outline of the union: one closed contour per component, the
+    // actual shape (lasso included) instead of the seams of the rectangles.
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    strokeIntervals(ctx, rows, offsetX, offsetY, cellW, cellH);
 
-    const muteList = muteCells ? Array.from(muteCells) : [];
-    if (muteList.length > 0) {
+    const muted = muteZones && muteZones.length
+        ? runsToIntervals(intersectZoneRuns(muteZones, zones, gridW, gridH), gridH)
+        : null;
+    if (muted) {
         const canDrawGlyphs = cellH >= 9 && cellW >= 9;
         const fontSize = Math.min(cellW, cellH) * 0.9;
-        ctx.globalAlpha = 0.55;
-        ctx.fillStyle = 'black';
-        for (const key of muteList) {
-            const [col, row] = key.split(',').map(Number);
-            const x = offsetX + col * cellW;
-            const y = offsetY + row * cellH;
-            ctx.fillRect(x, y, cellW, cellH);
-            if (canDrawGlyphs) {
-                ctx.globalAlpha = 0.9;
-                ctx.fillStyle = color;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.font = `${fontSize}px "Noto Music"`;
-                ctx.fillText(MUTE_GLYPH, x + cellW / 2, y + cellH / 2);
+        let muteCount = 0;
+        for (let y = 0; y < muted.length; y++) {
+            for (const iv of muted[y] || []) muteCount += iv.x1 - iv.x0 + 1;
+        }
+        // Rest glyphs are text: on a huge silence set at a large zoom the
+        // per-cell pass would cost more than the whole paint. Keep the veil
+        // exact and thin the glyphs out (a regular, readable sub-grid).
+        const glyphStep = canDrawGlyphs ? Math.max(1, Math.ceil(muteCount / 4096)) : 1;
+
+        for (let y = 0; y < muted.length; y++) {
+            const list = muted[y];
+            if (!list) continue;
+            const top = offsetY + y * cellH;
+            for (const iv of list) {
                 ctx.globalAlpha = 0.55;
                 ctx.fillStyle = 'black';
+                ctx.fillRect(offsetX + iv.x0 * cellW, top, (iv.x1 - iv.x0 + 1) * cellW, cellH);
+            }
+        }
+        if (canDrawGlyphs) {
+            ctx.globalAlpha = 0.9;
+            ctx.fillStyle = color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = `${fontSize}px "Noto Music"`;
+            for (let y = 0; y < muted.length; y++) {
+                const list = muted[y];
+                if (!list) continue;
+                const top = offsetY + y * cellH;
+                for (const iv of list) {
+                    for (let col = iv.x0; col <= iv.x1; col += glyphStep) {
+                        ctx.fillText(MUTE_GLYPH, offsetX + (col + 0.5) * cellW, top + cellH / 2);
+                    }
+                }
             }
         }
     }

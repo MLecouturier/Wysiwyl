@@ -36,7 +36,7 @@ import { programMap, programKey, refreshProgramDisplays } from './synth/model.js
 import { setSynthPlaying, setSynthState, retranslateSynthElement, syncEyeButton } from './synth/model.js';
 import {
     resizeOverlay, drawSynthPixel, eraseSynthCursor, clearOverlay,
-    computeMuteCells, redrawAllHighlights, redrawAllCursors,
+    redrawAllHighlights, redrawAllCursors,
 } from './synth/selection.js';
 import { createCursorLead } from './synth/cursor-lead.js';
 import {
@@ -73,7 +73,8 @@ import {
 import {
     canPan, isSpacePanModifier, isPanning, syncViewerSurfaces, configureZoom,
 } from './image/zoom.js';
-import { initLfos, getLfoSession, applyLfoSession, retranslateLfos, refreshLfoFreqLabels, unregisterLfoTargetsByPrefix } from './image/lfo.js';
+import { initLfos, getLfoSession, applyLfoSession, retranslateLfos, refreshLfoFreqLabels, unregisterLfoTargetsByPrefix, configureLfo, refreshLoopState } from './image/lfo.js';
+import { createVisibilityWatcher } from './core/visibility.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -1132,7 +1133,6 @@ const mirror = createMirror({
         zoomCenterX: viewer.zoomCenterX,
         zoomCenterY: viewer.zoomCenterY,
     }),
-    computeMuteCells,
     onReady: updatePreviewSrc,
     onZonesModeChanged: sessionState.markDirty,
 });
@@ -1516,6 +1516,19 @@ window.__TAURI__.event.listen('synth-pixel-tick', (event) => {
         && shownGrid && shownGrid.w === tickW && shownGrid.h === tickH;
     if (!alreadyShown) drawSynthPixel(id, cursor, muted, tickW, tickH);
 }).catch(err => console.error('Error in synth-pixel-tick listener:', err));
+
+// ---------- LFO visibility ----------
+// The image LFOs stop rendering when the window cannot be seen and nothing
+// plays (see core/visibility.js and image/lfo.js): the sound never depends on
+// the window state, so minimizing or hiding the app during a performance
+// leaves the modulation running untouched.
+const viewerVisibility = createVisibilityWatcher({ onChange: () => refreshLoopState() });
+viewerVisibility.start();
+configureLfo({
+    isWindowHidden: () => viewerVisibility.isHidden(),
+    isTransportActive: () => anySynthPlaying(),
+});
+appEvents.on('play-state-changed', () => refreshLoopState());
 
 // ---------- Crash recovery ----------
 // Reports the frontend-owned half of the session (sliders, colors, LFOs,

@@ -1,7 +1,12 @@
 // Synth selection: the zone/mute editing, the overlay highlights and
 // the mouse-based zone selection tools.
 
-import { cellSetFromZones, computeZoomedLayout, drawCursorCell, drawZones, rebuildZones, strokeCellOutline, zoneCellSet } from '../core/geometry.js';
+import { cellSetFromZones, computeZoomedLayout, drawCursorCell, drawZones, fillIntervals, strokeIntervals, zonesFromMask } from '../core/geometry.js';
+import {
+    affectedMasks, clearMask, clearRank, createMask, createRank, floodRegion,
+    globalRegion, lassoRegion, maskCopy, maskIntersect, maskIntervals,
+    masksEqual, maskSubtract, maskToggle, maskUnion, rasterizeZones, rectRegion,
+} from './cell-mask.js';
 import { appEvents, synthColors, synthCursorGrid, synthCursorMuted, synthCursors, synthHighlights, viewer } from '../core/state.js';
 import { syncEyeButton, updateZonesLabel, synthNoteForPixel } from './model.js';
 import { midiNoteNameHtml } from '../core/utils.js';
@@ -18,18 +23,129 @@ import { normalizeLengths } from './note-lengths.js';
 // Deferred so importing this module does not touch the Tauri globals.
 const invoke = (...args) => window.__TAURI__.core.invoke(...args);
 
-export function addSynthZone(id, rect) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return;
-    const cells = zoneCellSet(hi.zones);
-    for (let row = rect.y; row < rect.y + rect.h; row++) {
-        for (let col = rect.x; col < rect.x + rect.w; col++) {
-            cells.add(`${col},${row}`);
-        }
+// ---------- Grid masks ----------
+// The tools work on the whole grid at once: a preview runs at frame rate and
+// a select-all covers millions of cells. Masks are typed arrays allocated
+// once per grid size and reused, so a gesture is a few linear passes instead
+// of millions of "col,row" strings (see synth/cell-mask.js).
+let scratch = null;
+
+function gridMasks() {
+    const width = viewer.gridW;
+    const height = viewer.gridH;
+    if (!scratch || scratch.width !== width || scratch.height !== height) {
+        scratch = {
+            width,
+            height,
+            region: createMask(width, height),
+            rank: createRank(width, height),
+            selected: createMask(width, height),
+            muted: createMask(width, height),
+            affected: createMask(width, height),
+            willMute: createMask(width, height),
+            result: createMask(width, height),
+            // Preview cache: the zones of the armed synth only change on an
+            // edit, so their masks are re-read frame after frame instead of
+            // being rasterized again.
+            previewZones: null,
+            previewMutes: null,
+            previewSelected: createMask(width, height),
+            previewMuted: createMask(width, height),
+        };
     }
-    hi.zones = rebuildZones(hi.zones, cells);
+    return scratch;
+}
+
+// Rasterizes the armed synth's selection and silences for the live preview,
+// reusing the previous pass while the zone arrays are unchanged.
+function previewMasks(hi) {
+    const s = gridMasks();
+    const zones = hi?.zones ?? null;
+    const mutes = hi?.muteZones ?? null;
+    if (s.previewZones !== zones || s.previewMutes !== mutes) {
+        rasterizeZones(zones ?? [], s.width, s.height, s.previewSelected);
+        rasterizeZones(mutes ?? [], s.width, s.height, s.previewMuted);
+        s.previewZones = zones;
+        s.previewMutes = mutes;
+    }
+    return s;
+}
+
+// A selection operation slower than this on a large grid is what used to
+// freeze the web view (and get its Web Content process killed: see
+// src-tauri/src/recovery.rs). The threshold log is the regression signal:
+// it must stay quiet on normal gestures.
+const SLOW_EDIT_MS = 100;
+
+function logSlowEdit(kind, startedAt, width, height) {
+    const elapsed = performance.now() - startedAt;
+    if (elapsed > SLOW_EDIT_MS) {
+        console.debug(`[wysiwyl] slow ${kind}: ${elapsed.toFixed(0)} ms on a ${width}×${height} grid`);
+    }
+}
+
+// Applies a filled region to a synth's zones and pushes the rebuilt
+// components. `mode` is 'add' or 'remove'; `fill(mask, rank, w, h)` writes
+// the region (and its insertion order) and returns the number of cells it
+// inserted. Returns true when the selection changed.
+function editZoneRegion(id, mode, fill) {
+    const hi = synthHighlights.get(id);
+    if (!hi) return false;
+    const startedAt = performance.now();
+    const s = gridMasks();
+    // Only an addition can create components: it needs the insertion order
+    // (fresh zone numbers), a removal does not.
+    const ranked = mode === 'add';
+    clearMask(s.region);
+    if (ranked) clearRank(s.rank);
+    if (!fill(s.region, ranked ? s.rank : null, s.width, s.height)) return false;
+
+    rasterizeZones(hi.zones, s.width, s.height, s.selected);
+    maskCopy(s.result, s.selected);
+    if (mode === 'add') maskUnion(s.result, s.region);
+    else maskSubtract(s.result, s.region);
+    if (masksEqual(s.result, s.selected)) return false;
+
+    // New components take their creation order from the region's insertion
+    // order (see zonesFromMask): a removal creates none.
+    hi.zones = zonesFromMask(hi.zones, s.result, s.width, s.height, ranked ? s.rank : null);
     sendSynthZones(id);
     updateZonesLabel(id);
+    logSlowEdit(`${mode} zone`, startedAt, s.width, s.height);
+    return true;
+}
+
+// Same for the manual silences: 'toggle' flips the covered selected cells,
+// 'remove' clears them. Silences always live inside the selection.
+function editMuteRegion(id, mode, fill) {
+    const hi = synthHighlights.get(id);
+    if (!hi) return false;
+    const startedAt = performance.now();
+    const s = gridMasks();
+    // A toggle can create silence components: it needs the insertion order,
+    // a removal cannot create any.
+    const ranked = mode === 'toggle';
+    clearMask(s.region);
+    if (ranked) clearRank(s.rank);
+    if (!fill(s.region, ranked ? s.rank : null, s.width, s.height)) return false;
+
+    rasterizeZones(hi.zones, s.width, s.height, s.selected);
+    maskIntersect(s.region, s.selected);
+
+    rasterizeZones(hi.muteZones, s.width, s.height, s.muted);
+    maskCopy(s.result, s.muted);
+    if (mode === 'toggle') maskToggle(s.result, s.region);
+    else maskSubtract(s.result, s.region);
+    if (masksEqual(s.result, s.muted)) return false;
+
+    hi.muteZones = zonesFromMask(hi.muteZones, s.result, s.width, s.height, ranked ? s.rank : null);
+    sendSynthMuteZones(id);
+    logSlowEdit(`${mode} silence`, startedAt, s.width, s.height);
+    return true;
+}
+
+export function addSynthZone(id, rect) {
+    editZoneRegion(id, 'add', (mask, rank, width, height) => rectRegion(rect, width, height, mask, rank));
 }
 
 // Subtracts a rectangle from the synth's zones: the exact difference is
@@ -37,19 +153,9 @@ export function addSynthZone(id, rect) {
 // into two fragments that both keep its creation order. Deselected
 // pixels lose their silence.
 export function removeSynthZoneRect(id, rect) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return;
-    const cells = zoneCellSet(hi.zones);
-    for (let row = rect.y; row < rect.y + rect.h; row++) {
-        for (let col = rect.x; col < rect.x + rect.w; col++) {
-            cells.delete(`${col},${row}`);
-        }
-    }
-    hi.zones = rebuildZones(hi.zones, cells);
-    sendSynthZones(id);
-    // Deselected pixels lose their silence
-    clipMuteZonesToSelection(id);
-    updateZonesLabel(id);
+    const changed = editZoneRegion(id, 'remove',
+        (mask, rank, width, height) => rectRegion(rect, width, height, mask, null));
+    if (changed) clipMuteZonesToSelection(id);
 }
 
 export function sendSynthZones(id) {
@@ -79,35 +185,13 @@ export function muteCellSet(hi) {
 // ignored (a silence always lives inside the selection). Touching silence
 // components fuse or split as the XOR result requires.
 export function toggleSynthMuteRect(id, rect) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return;
-    const selected = cellSetFromZones(hi.zones);
-    const cells = muteCellSet(hi);
-    for (let row = rect.y; row < rect.y + rect.h; row++) {
-        for (let col = rect.x; col < rect.x + rect.w; col++) {
-            const key = `${col},${row}`;
-            if (!selected.has(key)) continue;
-            if (cells.has(key)) cells.delete(key);
-            else                cells.add(key);
-        }
-    }
-    hi.muteZones = rebuildZones(hi.muteZones, cells);
-    sendSynthMuteZones(id);
+    editMuteRegion(id, 'toggle', (mask, rank, width, height) => rectRegion(rect, width, height, mask, rank));
 }
 
 // Subtracts a silence rectangle (Alt+Shift + square): exact difference,
 // components recomposed.
 export function removeSynthMuteRect(id, rect) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return;
-    const cells = muteCellSet(hi);
-    for (let row = rect.y; row < rect.y + rect.h; row++) {
-        for (let col = rect.x; col < rect.x + rect.w; col++) {
-            cells.delete(`${col},${row}`);
-        }
-    }
-    hi.muteZones = rebuildZones(hi.muteZones, cells);
-    sendSynthMuteZones(id);
+    editMuteRegion(id, 'remove', (mask, rank, width, height) => rectRegion(rect, width, height, mask, null));
 }
 
 // Re-clips the mute zones to the current selection — the silences only
@@ -116,11 +200,13 @@ export function removeSynthMuteRect(id, rect) {
 export function clipMuteZonesToSelection(id) {
     const hi = synthHighlights.get(id);
     if (!hi || hi.muteZones.length === 0) return;
-    const selected = cellSetFromZones(hi.zones);
-    const muted = muteCellSet(hi);
-    const kept = new Set([...muted].filter(k => selected.has(k)));
-    if (kept.size === muted.size) return; // nothing deselected
-    hi.muteZones = rebuildZones(hi.muteZones, kept);
+    const s = gridMasks();
+    rasterizeZones(hi.muteZones, s.width, s.height, s.muted);
+    rasterizeZones(hi.zones, s.width, s.height, s.selected);
+    maskCopy(s.result, s.muted);
+    maskIntersect(s.result, s.selected);
+    if (masksEqual(s.result, s.muted)) return; // nothing deselected
+    hi.muteZones = zonesFromMask(hi.muteZones, s.result, s.width, s.height, null);
     sendSynthMuteZones(id);
 }
 
@@ -322,21 +408,6 @@ export function getImageLayout() {
     );
 }
 
-// Mute cells of a synth: the manually silenced pixels, precomputed so the
-// mirror window can render the marks without needing the processed pixel
-// buffer.
-export function computeMuteCells(hi) {
-    const muteCells = new Set();
-    // Manually silenced pixels: they always live within the selection
-    if (hi.muteZones.length > 0) {
-        const selected = cellSetFromZones(hi.zones);
-        for (const key of muteCellSet(hi)) {
-            if (selected.has(key)) muteCells.add(key);
-        }
-    }
-    return muteCells;
-}
-
 export function drawRangeHighlight(synthId) {
     const hi = synthHighlights.get(synthId);
     if (!hi || !hi.visible) return;
@@ -348,7 +419,7 @@ export function drawRangeHighlight(synthId) {
     drawZones(pixelOverlay.getContext('2d'), layout, {
         color,
         zones: hi.zones,
-        muteCells: computeMuteCells(hi),
+        muteZones: hi.muteZones,
     });
 }
 
@@ -788,43 +859,36 @@ export function imagePointFromClient(clientX, clientY) {
     };
 }
 
-// Even-odd point-in-polygon test on the closed shape.
-function pointInPolygon(px, py, poly) {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-        const xi = poly[i].x, yi = poly[i].y;
-        const xj = poly[j].x, yj = poly[j].y;
-        if ((yi > py) !== (yj > py) &&
-            px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-            inside = !inside;
-        }
-    }
-    return inside;
+// ---------- Lasso / wand regions ----------
+// A gesture is described as a grid mask plus the insertion order of its cells
+// (`rank`): the zone model derives the creation order of the components it
+// creates from that order, so the synth's zone-by-zone reading order stays
+// exactly what the historical string-set implementation produced (interior
+// row by row then boundary for a lasso, DFS for the adjacent wand).
+
+// Writes the lasso polygon into `mask`/`rank` (see lassoRegion).
+function fillLasso(points, start) {
+    return (mask, rank, width, height) =>
+        lassoRegion({ points, start, width, height, mask, rank });
 }
 
-// Cells whose center the segment (x0,y0)→(x1,y1) passes through, added
-// to `out` as "col,row" keys (Bresenham over cell centers' grid, so the
-// traced boundary counts as enclosed).
-function addSegmentCells(x0, y0, x1, y1, out) {
-    x0 = Math.floor(x0); y0 = Math.floor(y0);
-    x1 = Math.floor(x1); y1 = Math.floor(y1);
-    const dx = Math.abs(x1 - x0);
-    const dy = Math.abs(y1 - y0);
-    const sx = x0 < x1 ? 1 : -1;
-    const sy = y0 < y1 ? 1 : -1;
-    let err = dx - dy;
-    while (true) {
-        out.add(`${x0},${y0}`);
-        if (x0 === x1 && y0 === y1) break;
-        const e2 = 2 * err;
-        if (e2 > -dy) { err -= dy; x0 += sx; }
-        if (e2 <  dx) { err += dx; y0 += sy; }
-    }
+// Writes the magic-wand region into `mask`/`rank`: the adjacent mode floods
+// from the seed (DFS order), the non-adjacent one scans the whole grid
+// (row-major order). Both compare the processed pixels' channels to the seed
+// with the Chebyshev distance, against the tolerance (1–255).
+function fillWand(startCell, tolerance, adjacent) {
+    return (mask, rank, width, height) => {
+        const pixels = viewer.processedPixels;
+        if (!pixels || !pixels.rgba) return 0;
+        return adjacent
+            ? floodRegion(startCell, tolerance, pixels.rgba, width, height, mask, rank)
+            : globalRegion(startCell, tolerance, pixels.rgba, width, height, mask, rank);
+    };
 }
 
 // Live preview of the lasso: the exact cells the gesture will change,
-// computed with lassoEnclosedCells (the same set the release commits) and
-// drawn like a committed zone, styled after the effective mode:
+// computed from the same region the release commits and drawn like a
+// committed zone, styled after the effective mode:
 // - add: synth-color fill + solid union outline (the pixels that will join
 //   the selection);
 // - remove: the cells erased from the highlight beneath, with a dashed
@@ -842,36 +906,31 @@ function drawLassoPreview() {
     const mode = selectionMode(alt, shift);
     const color = synthColors.get(id) || '#ffffff';
 
-    const enclosed = lassoEnclosedCells(points, start);
-    const hi = synthHighlights.get(id);
-    const selected = hi ? cellSetFromZones(hi.zones) : new Set();
-    const muted = hi ? muteCellSet(hi) : new Set();
-    const { affected, willMute } = lassoAffectedCells(mode, enclosed, selected, muted);
-    if (affected.size === 0) return;
+    const s = previewMasks(synthHighlights.get(id));
+    clearMask(s.region);
+    lassoRegion({ points, start, width: s.width, height: s.height, mask: s.region });
+    const { affected, willMute, changed } = affectedMasks(
+        mode, s.region, s.previewSelected, s.previewMuted,
+        s.affected, s.willMute, s.width, s.height);
+    if (!changed) return;
 
     const ctx = pixelOverlay.getContext('2d');
-    const fillCells = (cells) => {
-        for (const key of cells) {
-            const [col, row] = key.split(',').map(Number);
-            ctx.fillRect(offsetX + col * cellW, offsetY + row * cellH, cellW, cellH);
-        }
-    };
-
+    const rows = maskIntervals(affected, s.width, s.height);
     ctx.save();
     if (mode === 'add') {
         ctx.globalAlpha = 0.3;
         ctx.fillStyle = color;
-        fillCells(affected);
+        fillIntervals(ctx, rows, offsetX, offsetY, cellW, cellH);
     } else if (mode === 'remove') {
         // Erase the highlights under the cells being removed
         ctx.globalCompositeOperation = 'destination-out';
-        fillCells(affected);
+        fillIntervals(ctx, rows, offsetX, offsetY, cellW, cellH);
         ctx.globalCompositeOperation = 'source-over';
     } else {
         // Silence / unsilence: veil the cells that will end up muted
         ctx.globalAlpha = 0.4;
         ctx.fillStyle = 'black';
-        fillCells(willMute);
+        fillIntervals(ctx, maskIntervals(willMute, s.width, s.height), offsetX, offsetY, cellW, cellH);
     }
 
     // Outline of every affected cell: solid like a committed zone in add
@@ -880,7 +939,7 @@ function drawLassoPreview() {
     ctx.strokeStyle = mode === 'silence' || mode === 'unsilence' ? 'white' : color;
     ctx.lineWidth = 1.5;
     ctx.setLineDash(mode === 'add' ? [] : [4, 3]);
-    strokeCellOutline(ctx, affected, offsetX, offsetY, cellW, cellH);
+    strokeIntervals(ctx, rows, offsetX, offsetY, cellW, cellH);
     ctx.restore();
 }
 
@@ -898,187 +957,21 @@ export function scheduleLassoPreview() {
     });
 }
 
-// Computes every pixel enclosed by the lasso polygon: polygon interior
-// (cell centers) ∪ boundary cells (Bresenham), including the closing line
-// from the release point back to the start. Returned as "col,row" keys.
-function lassoEnclosedCells(points, start) {
-    // Closed polygon in continuous coordinates; the closing segment is
-    // the straight line back to the start cell's center.
-    const poly = points.slice();
-    poly.push({ x: start.col + 0.5, y: start.row + 0.5 });
-    // Single point (simple click): degenerate polygon, nothing enclosed —
-    // handled below by the boundary-only path.
-    if (points.length === 1) {
-        poly.push({ x: points[0].x, y: points[0].y + 0.01 });
-    }
-
-    // Bounding box (clamped to the grid): only cells inside can toggle
-    const xs = poly.map(p => p.x);
-    const ys = poly.map(p => p.y);
-    const minCol = Math.max(0, Math.floor(Math.min(...xs)));
-    const maxCol = Math.min(viewer.gridW - 1, Math.ceil(Math.max(...xs)));
-    const minRow = Math.max(0, Math.floor(Math.min(...ys)));
-    const maxRow = Math.min(viewer.gridH - 1, Math.ceil(Math.max(...ys)));
-
-    // Enclosed cells = polygon interior (cell centers) ∪ boundary cells
-    const enclosed = new Set();
-    for (let row = minRow; row <= maxRow; row++) {
-        for (let col = minCol; col <= maxCol; col++) {
-            if (pointInPolygon(col + 0.5, row + 0.5, poly)) {
-                enclosed.add(`${col},${row}`);
-            }
-        }
-    }
-    for (let i = 1; i < poly.length; i++) {
-        addSegmentCells(poly[i - 1].x, poly[i - 1].y, poly[i].x, poly[i].y, enclosed);
-    }
-    return enclosed;
-}
-
-// Cells an in-progress lasso will actually change, given the current
-// selection and silences, plus the subset that ends up muted (the veil of
-// the silence/unsilence preview). Only the cells that change are returned,
-// never the whole enclosed set:
-// - add: every enclosed cell joins the selection;
-// - remove: enclosed cells that are currently selected leave it;
-// - silence: enclosed selected cells toggle — the played ones end muted;
-// - unsilence: enclosed muted cells play again (none ends muted).
-// `enclosed`, `selected` and `muted` are Sets of "col,row" keys. Pure,
-// exported for unit tests.
-export function lassoAffectedCells(mode, enclosed, selected, muted) {
-    const affected = new Set();
-    const willMute = new Set();
-    for (const key of enclosed) {
-        if (mode === 'remove') {
-            if (selected.has(key)) affected.add(key);
-        } else if (mode === 'silence') {
-            if (!selected.has(key)) continue; // silences live in the selection
-            affected.add(key);
-            if (!muted.has(key)) willMute.add(key); // played → silent
-        } else if (mode === 'unsilence') {
-            if (muted.has(key)) affected.add(key); // silent → played
-        } else {
-            affected.add(key); // add
-        }
-    }
-    return { affected, willMute };
-}
-
-// Flood fill for the magic wand: every cell 4-connected to the clicked
-// one whose color stays within `tolerance` of the clicked cell's color
-// (edge adjacency like everywhere else — a corner touch is NOT
-// contiguous). The color distance is the largest per-channel difference
-// (Chebyshev) on the 0–255 scale, the tolerance input (1–255) being that
-// difference directly. Returned as "col,row" keys.
-export function wandFloodCells(startCell, tolerance) {
-    const { rgba } = viewer.processedPixels;
-    const seedIdx = (startCell.row * viewer.gridW + startCell.col) * 4;
-    const sr = rgba[seedIdx], sg = rgba[seedIdx + 1], sb = rgba[seedIdx + 2];
-    const limit = tolerance;
-    const flooded = new Set([`${startCell.col},${startCell.row}`]);
-    const queue = [startCell];
-    while (queue.length > 0) {
-        const { col, row } = queue.pop();
-        for (const [nx, ny] of [[col + 1, row], [col - 1, row], [col, row + 1], [col, row - 1]]) {
-            if (nx < 0 || ny < 0 || nx >= viewer.gridW || ny >= viewer.gridH) continue;
-            const key = `${nx},${ny}`;
-            if (flooded.has(key)) continue;
-            const i = (ny * viewer.gridW + nx) * 4;
-            if (Math.max(
-                Math.abs(rgba[i] - sr),
-                Math.abs(rgba[i + 1] - sg),
-                Math.abs(rgba[i + 2] - sb),
-            ) > limit) continue;
-            flooded.add(key);
-            queue.push({ col: nx, row: ny });
-        }
-    }
-    return flooded;
-}
-
-// Non-adjacent magic wand: every pixel of the whole image whose color
-// stays within `tolerance` of the clicked cell's color (same Chebyshev
-// per-channel distance as the flood fill), whether or not it touches the
-// seed. Returned as "col,row" keys.
-export function wandGlobalCells(startCell, tolerance) {
-    const { rgba } = viewer.processedPixels;
-    const seedIdx = (startCell.row * viewer.gridW + startCell.col) * 4;
-    const sr = rgba[seedIdx], sg = rgba[seedIdx + 1], sb = rgba[seedIdx + 2];
-    const limit = tolerance;
-    const cells = new Set();
-    for (let row = 0; row < viewer.gridH; row++) {
-        const rowBase = row * viewer.gridW * 4;
-        for (let col = 0; col < viewer.gridW; col++) {
-            const i = rowBase + col * 4;
-            if (Math.max(
-                Math.abs(rgba[i] - sr),
-                Math.abs(rgba[i + 1] - sg),
-                Math.abs(rgba[i + 2] - sb),
-            ) <= limit) {
-                cells.add(`${col},${row}`);
-            }
-        }
-    }
-    return cells;
-}
-
-// Dispatches to the adjacent (flood fill) or non-adjacent (whole image)
-// magic-wand selection.
-function wandCells(startCell, tolerance, adjacent) {
-    return adjacent
-        ? wandFloodCells(startCell, tolerance)
-        : wandGlobalCells(startCell, tolerance);
-}
-
 // Lasso add (default): every pixel enclosed by the traced polygon
 // (boundary included, closure line from the release point back to the
 // start) joins the selection. Already-selected pixels are left untouched.
 // Returns true when the selection changed.
 export function lassoAddPixels(id, points, start) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const enclosed = lassoEnclosedCells(points, start);
-    if (enclosed.size === 0) return false;
-
-    const selected = cellSetFromZones(hi.zones);
-    let changed = false;
-    for (const key of enclosed) {
-        if (!selected.has(key)) { selected.add(key); changed = true; }
-    }
-    if (!changed) return false;
-
-    // Rebuild the selection as connected components with inherited
-    // creation orders
-    hi.zones = rebuildZones(hi.zones, selected);
-    sendSynthZones(id);
-    updateZonesLabel(id);
-    return true;
+    return editZoneRegion(id, 'add', fillLasso(points, start));
 }
 
 // Lasso remove (Alt held): every enclosed pixel leaves the selection.
 // Deselected pixels lose their silence. Returns true when the selection
 // changed.
 export function lassoRemovePixels(id, points, start) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const enclosed = lassoEnclosedCells(points, start);
-    if (enclosed.size === 0) return false;
-
-    const selected = cellSetFromZones(hi.zones);
-    let changed = false;
-    for (const key of enclosed) {
-        if (selected.delete(key)) changed = true;
-    }
-    if (!changed) return false;
-
-    hi.zones = rebuildZones(hi.zones, selected);
-    sendSynthZones(id);
-    // Deselected pixels lose their silence
-    clipMuteZonesToSelection(id);
-    updateZonesLabel(id);
-    return true;
+    const changed = editZoneRegion(id, 'remove', fillLasso(points, start));
+    if (changed) clipMuteZonesToSelection(id);
+    return changed;
 }
 
 // Lasso silence toggle (Shift held): every enclosed selected pixel
@@ -1086,52 +979,13 @@ export function lassoRemovePixels(id, points, start) {
 // are not selected are ignored (a silence always lives inside the
 // selection). Returns true when the silences changed.
 export function lassoToggleMutePixels(id, points, start) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const enclosed = lassoEnclosedCells(points, start);
-    if (enclosed.size === 0) return false;
-
-    const selected = cellSetFromZones(hi.zones);
-    const muted = muteCellSet(hi);
-
-    let changed = false;
-    for (const key of enclosed) {
-        if (!selected.has(key)) continue; // silences live in the selection
-        if (muted.has(key)) {
-            muted.delete(key);
-            changed = true;
-        } else {
-            muted.add(key);
-            changed = true;
-        }
-    }
-    if (!changed) return false;
-
-    hi.muteZones = rebuildZones(hi.muteZones, muted);
-    sendSynthMuteZones(id);
-    return true;
+    return editMuteRegion(id, 'toggle', fillLasso(points, start));
 }
 
 // Lasso silence removal (Alt+Shift held): every enclosed silent pixel
 // plays again. Returns true when the silences changed.
 export function lassoRemoveMutePixels(id, points, start) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const enclosed = lassoEnclosedCells(points, start);
-    if (enclosed.size === 0) return false;
-
-    const muted = muteCellSet(hi);
-    let changed = false;
-    for (const key of enclosed) {
-        if (muted.delete(key)) changed = true;
-    }
-    if (!changed) return false;
-
-    hi.muteZones = rebuildZones(hi.muteZones, muted);
-    sendSynthMuteZones(id);
-    return true;
+    return editMuteRegion(id, 'remove', fillLasso(points, start));
 }
 
 // Magic wand add (default): the matched region joins the selection —
@@ -1140,44 +994,16 @@ export function lassoRemoveMutePixels(id, points, start) {
 // must touch) or the whole-image scan. Returns true when the selection
 // changed.
 export function wandAddPixels(id, startCell, tolerance, adjacent = true) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const flooded = wandCells(startCell, tolerance, adjacent);
-    const selected = cellSetFromZones(hi.zones);
-    let changed = false;
-    for (const key of flooded) {
-        if (!selected.has(key)) { selected.add(key); changed = true; }
-    }
-    if (!changed) return false;
-
-    hi.zones = rebuildZones(hi.zones, selected);
-    sendSynthZones(id);
-    updateZonesLabel(id);
-    return true;
+    return editZoneRegion(id, 'add', fillWand(startCell, tolerance, adjacent));
 }
 
 // Magic wand remove (Alt held): the matched pixels leave the selection.
 // Deselected pixels lose their silence. Returns true when the selection
 // changed.
 export function wandRemovePixels(id, startCell, tolerance, adjacent = true) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const flooded = wandCells(startCell, tolerance, adjacent);
-    const selected = cellSetFromZones(hi.zones);
-    let changed = false;
-    for (const key of flooded) {
-        if (selected.delete(key)) changed = true;
-    }
-    if (!changed) return false;
-
-    hi.zones = rebuildZones(hi.zones, selected);
-    sendSynthZones(id);
-    // Deselected pixels lose their silence
-    clipMuteZonesToSelection(id);
-    updateZonesLabel(id);
-    return true;
+    const changed = editZoneRegion(id, 'remove', fillWand(startCell, tolerance, adjacent));
+    if (changed) clipMuteZonesToSelection(id);
+    return changed;
 }
 
 // Magic wand silence toggle (Shift held): each matched selected pixel
@@ -1185,44 +1011,15 @@ export function wandRemovePixels(id, startCell, tolerance, adjacent = true) {
 // ignored (a silence always lives inside the selection). Returns true
 // when the silences changed.
 export function wandToggleMutePixels(id, startCell, tolerance, adjacent = true) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const flooded = wandCells(startCell, tolerance, adjacent);
-    const selected = cellSetFromZones(hi.zones);
-    const muted = muteCellSet(hi);
-
-    let changed = false;
-    for (const key of flooded) {
-        if (!selected.has(key)) continue; // silences live in the selection
-        if (muted.has(key)) { muted.delete(key); changed = true; }
-        else                { muted.add(key); changed = true; }
-    }
-    if (!changed) return false;
-
-    hi.muteZones = rebuildZones(hi.muteZones, muted);
-    sendSynthMuteZones(id);
-    return true;
+    return editMuteRegion(id, 'toggle', fillWand(startCell, tolerance, adjacent));
 }
 
 // Magic wand silence removal (Alt+Shift held): the matched silent pixels
 // play again. Returns true when the silences changed.
 export function wandRemoveMutePixels(id, startCell, tolerance, adjacent = true) {
-    const hi = synthHighlights.get(id);
-    if (!hi) return false;
-
-    const flooded = wandCells(startCell, tolerance, adjacent);
-    const muted = muteCellSet(hi);
-    let changed = false;
-    for (const key of flooded) {
-        if (muted.delete(key)) changed = true;
-    }
-    if (!changed) return false;
-
-    hi.muteZones = rebuildZones(hi.muteZones, muted);
-    sendSynthMuteZones(id);
-    return true;
+    return editMuteRegion(id, 'remove', fillWand(startCell, tolerance, adjacent));
 }
+
 // Helpers used by main.js's shared listeners and by the synth cards.
 export const isZoneMode = (id, mode) =>
     !!zoneState.pick && zoneState.pick.id === id && zoneState.pick.mode === mode;

@@ -78,8 +78,26 @@ function paint({ width, height, rgba }) {
 
 // ---------- Request loop ----------
 
+// The picture is a full-grid buffer: re-computing it faster than a few times a
+// second is pointless. Callers that invalidate it on a hot path (a hue-shift
+// LFO pushes every tick) set a floor, so the request rate stays bounded; a
+// user edit passes none and is served immediately.
+let requestFloorMs = 0;
+let lastRequestAt = 0;
+let throttleTimer = 0;
+
 function schedule() {
-    if (frame !== 0) return;
+    if (frame !== 0 || throttleTimer !== 0) return;
+    if (requestFloorMs > 0) {
+        const wait = lastRequestAt + requestFloorMs - performance.now();
+        if (wait > 0) {
+            throttleTimer = setTimeout(() => {
+                throttleTimer = 0;
+                schedule();
+            }, wait);
+            return;
+        }
+    }
     frame = requestAnimationFrame(() => {
         frame = 0;
         requestHighlight();
@@ -97,6 +115,8 @@ async function requestHighlight() {
         return;
     }
     inFlight = true;
+    lastRequestAt = performance.now();
+    requestFloorMs = 0; // a caller re-arms it on its next invalidation
     try {
         const buffer = await invoke('get_synth_highlight_buffer', {
             id: current.id,
@@ -131,11 +151,13 @@ async function requestHighlight() {
 /// highlighted synth would play. A no-op when nothing is highlighted, and when
 /// the change concerns another synth (only one picture exists at a time).
 /// `id` is omitted by the global changes (a config reload) that affect every
-/// synth.
-export function invalidateHighlight(id) {
+/// synth. `minIntervalMs` sets a floor between two requests for hot-path
+/// callers (a hue-shift LFO); user edits leave it at 0 and are immediate.
+export function invalidateHighlight(id, { minIntervalMs = 0 } = {}) {
     const active = store.active();
     if (!active) return;
     if (id !== undefined && Number(id) !== active.id) return;
+    if (minIntervalMs > requestFloorMs) requestFloorMs = minIntervalMs;
     schedule();
 }
 

@@ -16,7 +16,9 @@ import {
     zonesEqual,
     rebuildZones,
     mergeZones,
+    zonesFromMask,
 } from '../src/js/core/geometry.js';
+import { createMask, createRank } from '../src/js/synth/cell-mask.js';
 
 const sortedCells = (set) => [...set].sort();
 const runsOf = (zone) => zone.runs.map((r) => [r.y, r.x0, r.x1]);
@@ -159,4 +161,97 @@ test('mergeZones with an empty side is a no-op', () => {
     const base = [rectZone(0, 0, 2, 1, 3)];
     assert.deepEqual(zoneCellSet(mergeZones(base, [])), zoneCellSet(base));
     assert.deepEqual(zoneCellSet(mergeZones([], base)), zoneCellSet(base));
+});
+
+// ---------- Run-based rebuild (zonesFromMask) ----------
+// The selection tools rebuild their components from a grid mask instead of a
+// set of "col,row" keys. `rebuildZones` stays the reference: both must agree
+// on the components, their inherited orders and the order numbers consumed
+// for new ones (the synth reads its zones zone by zone, in that order).
+
+function maskAndRank(orderedCells, width, height) {
+    const mask = createMask(width, height);
+    const rank = createRank(width, height);
+    orderedCells.forEach((key, index) => {
+        const [col, row] = key.split(',').map(Number);
+        mask[row * width + col] = 1;
+        rank[row * width + col] = index;
+    });
+    return { mask, rank };
+}
+
+// Compares the two rebuilds from the same starting counter, so the fresh
+// order numbers must match too.
+function assertSameRebuild(oldZones, orderedCells, width, height) {
+    const unique = [...new Set(orderedCells)];
+    seedZoneOrder(oldZones);
+    const expected = rebuildZones(oldZones, new Set(unique));
+    const { mask, rank } = maskAndRank(unique, width, height);
+    seedZoneOrder(oldZones);
+    const actual = zonesFromMask(oldZones, mask, width, height, rank);
+    assert.deepEqual(actual, expected);
+}
+
+const rowMajorCells = (cells) =>
+    [...cells].sort((a, b) => {
+        const [ax, ay] = a.split(',').map(Number);
+        const [bx, by] = b.split(',').map(Number);
+        return ay - by || ax - bx;
+    });
+
+test('zonesFromMask matches rebuildZones on a fresh selection', () => {
+    assertSameRebuild([], rowMajorCells(['4,4', '0,0', '1,0']), 10, 10);
+});
+
+test('zonesFromMask fuses with an existing zone keeping its order', () => {
+    const base = [rectZone(0, 0, 2, 2, 7)];
+    assertSameRebuild(base, [...zoneCellSet(base), '2,0'], 10, 10);
+});
+
+test('zonesFromMask keeps the parent order on every fragment of a split', () => {
+    const parent = [rectZone(0, 0, 3, 1, 4)];
+    // Remove the middle cell: the remaining ends stay one component here,
+    // so split a vertical bar instead.
+    const bar = [rectZone(2, 0, 1, 3, 5)];
+    assertSameRebuild(bar, ['2,0', '2,2'], 10, 10);
+    assertSameRebuild(parent, ['0,0'], 10, 10);
+});
+
+test('zonesFromMask numbers several new components in discovery order', () => {
+    // Three disjoint blobs: the creation order must follow the insertion
+    // order, not the geometry.
+    const ordered = ['6,1', '7,1', '1,4', '2,4', '4,0'];
+    assertSameRebuild([], ordered, 10, 10);
+});
+
+test('zonesFromMask agrees with rebuildZones on random edits', () => {
+    let state = 12345;
+    const random = () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 0x100000000;
+    };
+    const width = 12;
+    const height = 9;
+    for (let round = 0; round < 40; round++) {
+        // A few random old zones.
+        const oldZones = [];
+        const zones = 1 + Math.floor(random() * 3);
+        for (let i = 0; i < zones; i++) {
+            // Inside the grid: the mask rebuild clips, the Set rebuild does
+            // not, and a selection is always clipped by the time it is edited.
+            const w = 1 + Math.floor(random() * 3);
+            const h = 1 + Math.floor(random() * 3);
+            const x = Math.floor(random() * (width - w));
+            const y = Math.floor(random() * (height - h));
+            oldZones.push(rectZone(x, y, w, h, zones - i)); // orders 3,2,1…
+        }
+        // Their cells first, then random additions (the historical insertion
+        // order of a union gesture).
+        const ordered = [...rowMajorCells(zoneCellSet(oldZones))];
+        const additions = 1 + Math.floor(random() * 8);
+        for (let i = 0; i < additions; i++) {
+            ordered.push(`${Math.floor(random() * width)},${Math.floor(random() * height)}`);
+        }
+        assertSameRebuild(oldZones, ordered, width, height);
+    }
 });

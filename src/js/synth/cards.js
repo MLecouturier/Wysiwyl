@@ -6,7 +6,8 @@
 import { t, applyTranslations } from '../core/i18n.js';
 import { getTemplate } from '../core/templates.js';
 import { NOTE_NAMES, playAllStatus, mutedVolume, parseTempoRatio, tempoRatioOption, midiNoteName } from '../core/utils.js';
-import { rectZone, zoneCellSet, rebuildZones, zonesPixelCount } from '../core/geometry.js';
+import { rectZone, zonesFromMask, zonesPixelCount } from '../core/geometry.js';
+import { createMask, rasterizeZones } from './cell-mask.js';
 import { viewer } from '../core/state.js';
 import {
     synthNames, synthDisplayNumbers, synthColors, synthHighlights,
@@ -1215,8 +1216,10 @@ export function createSynthElement(id, cfg = null) {
                 hueShift: Math.round(value),
             }).catch(err => console.error('Error in set_synth_hue_shift:', err));
             // The highlighted notes follow the modulation too (dropped when
-            // another synth carries the picture).
-            invalidateHighlight(Number(el.dataset.synthId));
+            // another synth carries the picture). The picture is a full-grid
+            // buffer: a fast LFO would have it recomputed on every tick, so
+            // the refresh is floored (a few per second is plenty).
+            invalidateHighlight(Number(el.dataset.synthId), { minIntervalMs: 200 });
             return pushed;
         },
         label: () => {
@@ -1640,23 +1643,21 @@ export function createSynthElement(id, cfg = null) {
 // equal sizes mean nothing changed.
 
 export function updateAllSynthZones() {
+    const width = viewer.gridW;
+    const height = viewer.gridH;
+    const mask = createMask(width, height);
     synthListBody.querySelectorAll('.synth-block').forEach(el => {
         const synthId = Number(el.dataset.synthId);
         const hi = synthHighlights.get(synthId);
         if (!hi) return;
 
-        // Clip the zones to the new grid: cells outside disappear,
-        // then the components are recomposed (a clip can split one)
-        const cells = zoneCellSet(hi.zones);
-        const kept = new Set([...cells].filter(k => {
-            const [col, row] = k.split(',').map(Number);
-            return col < viewer.gridW && row < viewer.gridH;
-        }));
-
-        // Only push when the clip actually changed something: a value
-        // refresh (same grid) sends nothing at all
-        if (kept.size !== cells.size) {
-            hi.zones = rebuildZones(hi.zones, kept);
+        // Clip the zones to the new grid: cells outside disappear, then the
+        // components are recomposed (a clip can split one). The mask pass
+        // also tells whether anything was actually clipped, so a value
+        // refresh (same grid) sends nothing at all.
+        const kept = rasterizeZones(hi.zones, width, height, mask);
+        if (kept !== zonesPixelCount(hi.zones)) {
+            hi.zones = zonesFromMask(hi.zones, mask, width, height);
             sendSynthZones(synthId);
         }
         // Silences outside the new selection (or the new grid) disappear

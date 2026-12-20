@@ -164,8 +164,14 @@ let offsets = new Map();
 // editor.js's buildParams().
 const targets = new Map();
 
-// Cross-domain hooks injected by editor.js (the renderer lives there).
-let hooks = { requestRefresh: () => {}, isPaused: () => false };
+// Cross-domain hooks injected by editor.js (the renderer lives there) and by
+// main.js (the viewer visibility and the transport state).
+let hooks = {
+    requestRefresh: () => {},
+    isPaused: () => false,
+    isWindowHidden: () => false,
+    isTransportActive: () => false,
+};
 export function configureLfo(injected) {
     hooks = { ...hooks, ...injected };
 }
@@ -181,7 +187,7 @@ export function configureLfo(injected) {
 export function registerLfoTarget(key, { element, apply = null, label = null, ghost = null, display = null, wrap = false, relative = false }) {
     targets.set(key, {
         element, apply, label, ghost, display, wrap, relative,
-        lastApplied: undefined, lastDisplay: undefined,
+        lastApplied: undefined, lastBase: undefined, lastDisplay: undefined,
     });
 }
 
@@ -340,12 +346,22 @@ function applyBackendTargets(time) {
     for (const [key, target] of targets) {
         if (!target.apply || !target.element.isConnected) continue;
         const { active, value } = effectiveValue(target, assignments.get(key), time);
+        // The backend owns these values (hue shift, channel volume) and the
+        // commands take integers: a modulation that does not move the rounded
+        // value (a slow LFO, a wide step) used to cost an IPC call and a
+        // highlight refresh on every tick for nothing. The base is compared
+        // too: it can change under the modulation (a slider drag).
+        const rounded = Math.round(value);
+        const base = Number(target.element.value);
         if (active) {
-            target.apply(value);
-            target.lastApplied = value;
-        } else if (target.lastApplied !== undefined && target.lastApplied !== value) {
-            target.apply(value); // restore the base once
-            target.lastApplied = value;
+            if (target.lastApplied === rounded && target.lastBase === base) continue;
+            target.apply(rounded);
+            target.lastApplied = rounded;
+            target.lastBase = base;
+        } else if (target.lastApplied !== undefined) {
+            target.apply(base); // modulation released: restore the base once
+            target.lastApplied = undefined;
+            target.lastBase = base;
         }
     }
 }
@@ -526,6 +542,14 @@ function drawGlyph(w, i) {
 }
 
 // ---------- Loop control ----------
+// Hidden window with nothing playing: no graph is visible and no sound
+// depends on the modulation, so the loop stops (its phase resumes where it
+// stopped). While a synth plays the loop always runs, even hidden: the
+// processed image and the backend targets (hue, volume) *are* the sound.
+function idlePaused() {
+    return hooks.isWindowHidden() && !hooks.isTransportActive();
+}
+
 function loop(ts) {
     rafId = 0;
     if (!anyEnabled()) {
@@ -534,15 +558,24 @@ function loop(ts) {
         redrawGraphs(); // freeze the graphs where they stand
         return;
     }
+    if (idlePaused()) {
+        pausedAt = performance.now();
+        redrawGraphs();
+        return;
+    }
     const time = (ts - loopStart) / 1000;
     lastTime = time;
     computeOffsets(time);
-    drawAll(time);
+    // The graph canvases are invisible while the window is hidden: during
+    // playback only the modulation itself needs to keep running.
+    if (!hooks.isWindowHidden()) drawAll(time);
 
     if (ts - lastRender >= RENDER_INTERVAL && hasActiveModulation()) {
         lastRender = ts;
         applyBackendTargets(time);
-        updateTargetDisplays(time);
+        // The readouts and ghost thumbs are invisible while hidden; the
+        // modulation of the sound must not wait for them.
+        if (!hooks.isWindowHidden()) updateTargetDisplays(time);
         if (!hooks.isPaused() && viewer.hasImage && hasActiveImageModulation()) hooks.requestRefresh();
     }
     rafId = requestAnimationFrame(loop);
@@ -551,6 +584,10 @@ function loop(ts) {
 function ensureLoop() {
     if (rafId) return;
     if (!anyEnabled()) {
+        redrawGraphs();
+        return;
+    }
+    if (idlePaused()) {
         redrawGraphs();
         return;
     }
@@ -567,6 +604,21 @@ function ensureLoop() {
     rafId = requestAnimationFrame(loop);
 }
 
+// Applies a visibility or transport change: the loop runs whenever it can be
+// seen or heard, and stops otherwise. Called by the window watcher and on
+// every play-state transition (see main.js).
+export function refreshLoopState() {
+    if (anyEnabled() && !idlePaused()) {
+        ensureLoop();
+        return;
+    }
+    if (!rafId) return;
+    pausedAt = performance.now();
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+    redrawGraphs();
+}
+
 // Applies a state change that affects the rendered image: recompute the
 // offsets at the current phase, push the backend targets and request a single
 // render (the running loop would pick it up within a frame anyway; this covers
@@ -578,6 +630,7 @@ function syncModulation() {
     applyBackendTargets(time);
     updateTargetDisplays(time);
     if (viewer.hasImage) hooks.requestRefresh();
+    ensureLoop();
 }
 
 // ---------- Widgets ----------
@@ -1197,19 +1250,10 @@ export function initLfos() {
 
     registerEscape(50, () => menuTarget !== null, closeMenu);
 
-    document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-            // Remember the instant the animation froze: ensureLoop resumes the
-            // phase from there (a background tab must not restart every LFO).
-            if (rafId) {
-                pausedAt = performance.now();
-                cancelAnimationFrame(rafId);
-                rafId = 0;
-            }
-        } else {
-            ensureLoop();
-        }
-    });
+    // The page hidden (a background tab, a minimized window on platforms that
+    // report it) is one of the visibility signals: the shared loop policy
+    // decides whether the modulation may stop (see refreshLoopState).
+    document.addEventListener('visibilitychange', () => refreshLoopState());
 
     widgets.forEach((_, i) => syncWidgetState(i));
     ensureLoop();

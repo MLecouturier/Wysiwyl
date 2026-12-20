@@ -65,7 +65,7 @@ function decodeImage(source) {
 export function createMirror({
     synthColors, synthHighlights, synthCursors, synthCursorGrid, synthCursorMuted,
     synthEffectExcluded, isSynthPlaying,
-    getViewerState, computeMuteCells, onReady, onZonesModeChanged,
+    getViewerState, onReady, onZonesModeChanged,
 }) {
     const { emit, listen } = window.__TAURI__.event;
     const { WebviewWindow } = window.__TAURI__.webviewWindow;
@@ -468,7 +468,9 @@ export function createMirror({
                 synths.push({
                     color,
                     zones: hi.zones,
-                    muteCells: Array.from(computeMuteCells(hi)),
+                    // Silences travel as RLE, not as one "col,row" per cell:
+                    // the mirror draws them through the same run-based path.
+                    muteZones: hi.muteZones,
                 });
             });
         }
