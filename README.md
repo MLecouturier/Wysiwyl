@@ -60,6 +60,7 @@ Create any number of independent synthesizers, each reading the grid on its own 
 - Save/load a self-contained `.wysiwyl` file: original image (base64 PNG), adjustments, LFOs and assignments, metronome, scenes, and every synth with its full configuration (play patterns included).
 - The session save button sits next to **Browse**. It is only active when the document holds an image, at least one synth and unsaved changes. In that case a prompt offers to save before opening another file; opening is locked during playback. A dirty document without an image or a synth has nothing to save and is discarded without a prompt (on open or close). Until the new session is saved, the title bar shows the original image's name.
 - Format version 3 (run-length zones); older files are refused with a clear message. Playback state is not restored. Closing a saveable session with unsaved changes prompts to save.
+- Crash recovery: if the web view is killed (memory pressure, an unresponsive page) the window reloads on its own, and the restored page reattaches to the engine that kept running — image, adjustments, LFOs, scenes, synths, zones, current session file and unsaved state all come back, playback included. A short notice tells you it happened; a projection window left orphaned by the reload is closed (reopen it from its button). The report lives in memory only: a normal launch never restores anything.
 
 ### Global Configuration
 A JSONC file — JSON with `//` and `/* */` comments (opened with the gear button) — holds app-wide options, applied at startup; once opened it is watched and reloads live. The file is generated with an English comment for every key, and those comments are preserved when the app saves it. Keys:
@@ -143,7 +144,7 @@ wysiwyl/
         ├── main.rs  lib.rs  state.rs  error.rs
         ├── config.rs  session.rs  image_processing.rs
         ├── synth.rs  metronome.rs  midi.rs  updater.rs
-        └── fsutil.rs  gate.rs  locks.rs  zone.rs
+        └── fsutil.rs  gate.rs  locks.rs  zone.rs  recovery.rs
 ```
 
 The backend exposes Tauri commands to load and adjust images, manage synthesizers (zones, playback, MIDI, mode, tempo, note lengths, ranges, scales…), drive the metronome, persist the configuration and sessions, and check/install updates.

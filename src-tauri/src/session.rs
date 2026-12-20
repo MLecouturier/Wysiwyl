@@ -23,7 +23,7 @@ use crate::zone::normalize_zones;
 
 /// Frontend-owned state passed on save: metronome tempo, image processing
 /// sliders, and the synths' display colors (in list order).
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Clone, Debug)]
 #[serde(rename_all = "snake_case")]
 pub struct SessionUi {
     pub bpm: u32,
@@ -94,6 +94,34 @@ fn default_wand_tolerance() -> u32 {
     32
 }
 
+impl SessionUi {
+    /// The image/UI settings block of a session file: the raw slider values,
+    /// the projection settings and the frontend-owned tool settings.
+    pub(crate) fn image_settings(&self) -> SessionImageSettings {
+        SessionImageSettings {
+            grid_slider: self.grid_slider,
+            contrast: self.contrast,
+            brightness: self.brightness,
+            vibrance: self.vibrance,
+            posterize_levels: self.posterize_levels,
+            texture: self.texture,
+            clarity: self.clarity,
+            simplify: self.simplify,
+            auto_levels: self.auto_levels,
+            dither: self.dither,
+            dither_levels: self.dither_levels,
+            dither_strength: self.dither_strength,
+            mirror_zones_mode: self.mirror_zones_mode.clone(),
+            mirror_effect: self.mirror_effect.clone(),
+            mirror_effect_options: self.mirror_effect_options.clone(),
+            mirror_effect_synths: self.mirror_effect_synths.clone(),
+            lfos: self.lfos.clone(),
+            lfo_assignments: self.lfo_assignments.clone(),
+            wand_tolerance: self.wand_tolerance.clamp(1, 255),
+        }
+    }
+}
+
 /// One image-modulation LFO as saved in a session: on/off state, waveform
 /// id and frequency in Hz. The waveform id is not validated here — the
 /// frontend registry owns the ids and falls back on restore, like the
@@ -132,7 +160,7 @@ fn default_lfo_freq() -> f64 {
     0.5
 }
 
-#[derive(Deserialize, Serialize, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct SynthUiEntry {
     pub id: u32,
     pub color: String,
@@ -164,7 +192,7 @@ impl SceneEntry {
 
 /// Keeps only live synth ids in each scene, dropping duplicates and keeping
 /// the scene vector order.
-fn sanitize_scenes(scenes: &[SceneEntry], valid_ids: &HashSet<u32>) -> Vec<SceneEntry> {
+pub(crate) fn sanitize_scenes(scenes: &[SceneEntry], valid_ids: &HashSet<u32>) -> Vec<SceneEntry> {
     scenes
         .iter()
         .map(|scene| scene.sanitized(valid_ids))
@@ -464,43 +492,27 @@ pub async fn save_session(
         .map_err(|e| err("session_write_error").with_param("details", e))?
 }
 
-fn save_session_blocking(
-    app: &AppHandle,
-    ui: SessionUi,
-    path: Option<String>,
-) -> Result<Option<String>, AppError> {
-    use tauri_plugin_dialog::DialogExt;
+/// Live engine snapshot shared by the session save and the crash recovery:
+/// the original image encoded once (base64 PNG, dimensions included) and the
+/// synths in display order, exactly as a session stores them.
+pub(crate) struct LiveSnapshot {
+    pub image: SessionImage,
+    pub orig_width: u32,
+    pub orig_height: u32,
+    pub synths: Vec<SessionSynth>,
+}
 
-    let allowed = app.state::<SessionPaths>();
-    let known = path.map(PathBuf::from).filter(|p| allowed.is_allowed(p));
-    let path = match known {
-        Some(p) => p,
-        None => {
-            let file_path = app
-                .dialog()
-                .file()
-                .add_filter("Wysiwyl session", &["wysiwyl"])
-                .blocking_save_file();
-
-            let Some(file_path) = file_path else {
-                return Ok(None); // canceled
-            };
-            file_path
-                .as_path()
-                .ok_or_else(|| err("invalid_file_path"))?
-                .to_path_buf()
-        }
-    };
-
-    // Snapshot the state under the locks, then release them before the
-    // (slow) encoding and the disk write: the metronome and the image
-    // commands must not wait for a save.
+/// Snapshots the live engine state (image + synths) without touching the
+/// disk. The locks are released before the (slow) PNG encoding: the metronome
+/// and the image commands never wait for a save or a recovery snapshot.
+pub(crate) fn snapshot_live(app: &AppHandle, ui: &SessionUi) -> Result<LiveSnapshot, AppError> {
     let original = app
         .state::<ImageState>()
         .original
         .lock_safe()
         .clone()
         .ok_or_else(|| err("no_image_loaded"))?;
+    let (orig_width, orig_height) = original.dimensions();
 
     // Synths in display order, as given by the frontend's color list
     let synths: Vec<SessionSynth> = {
@@ -543,10 +555,48 @@ fn save_session_blocking(
     };
     drop(buffer);
 
+    Ok(LiveSnapshot {
+        image,
+        orig_width,
+        orig_height,
+        synths,
+    })
+}
+
+fn save_session_blocking(
+    app: &AppHandle,
+    ui: SessionUi,
+    path: Option<String>,
+) -> Result<Option<String>, AppError> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let allowed = app.state::<SessionPaths>();
+    let known = path.map(PathBuf::from).filter(|p| allowed.is_allowed(p));
+    let path = match known {
+        Some(p) => p,
+        None => {
+            let file_path = app
+                .dialog()
+                .file()
+                .add_filter("Wysiwyl session", &["wysiwyl"])
+                .blocking_save_file();
+
+            let Some(file_path) = file_path else {
+                return Ok(None); // canceled
+            };
+            file_path
+                .as_path()
+                .ok_or_else(|| err("invalid_file_path"))?
+                .to_path_buf()
+        }
+    };
+
+    let snapshot = snapshot_live(app, &ui)?;
+
     // Only keep scene memberships that resolve to a saved synth. The
     // frontend also prunes, but a hand-crafted IPC payload must not persist
     // dangling ids.
-    let valid_synth_ids: HashSet<u32> = synths.iter().map(|synth| synth.id).collect();
+    let valid_synth_ids: HashSet<u32> = snapshot.synths.iter().map(|synth| synth.id).collect();
     let scenes = sanitize_scenes(&ui.scenes, &valid_synth_ids);
 
     let file = SessionFile {
@@ -555,29 +605,9 @@ fn save_session_blocking(
         // The launch quantization is engine state, owned by the backend:
         // read it there rather than trusting the frontend payload.
         launch_quantize: app.state::<MetronomeState>().launch_quantize(),
-        image,
-        image_settings: SessionImageSettings {
-            grid_slider: ui.grid_slider,
-            contrast: ui.contrast,
-            brightness: ui.brightness,
-            vibrance: ui.vibrance,
-            posterize_levels: ui.posterize_levels,
-            texture: ui.texture,
-            clarity: ui.clarity,
-            simplify: ui.simplify,
-            auto_levels: ui.auto_levels,
-            dither: ui.dither,
-            dither_levels: ui.dither_levels,
-            dither_strength: ui.dither_strength,
-            mirror_zones_mode: ui.mirror_zones_mode,
-            mirror_effect: ui.mirror_effect,
-            mirror_effect_options: ui.mirror_effect_options,
-            mirror_effect_synths: ui.mirror_effect_synths,
-            lfos: ui.lfos,
-            lfo_assignments: ui.lfo_assignments,
-            wand_tolerance: ui.wand_tolerance.clamp(1, 255),
-        },
-        synths,
+        image: snapshot.image,
+        image_settings: ui.image_settings(),
+        synths: snapshot.synths,
         scenes,
     };
 

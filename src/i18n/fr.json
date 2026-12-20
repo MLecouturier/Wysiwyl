@@ -181,7 +181,9 @@
     "unsavedMessageUntitled": "Voulez-vous enregistrer votre session avant de fermer ?",
     "saveButton": "Enregistrer",
     "dontSaveButton": "Ne pas enregistrer",
-    "cancelButton": "Annuler"
+    "cancelButton": "Annuler",
+    "restoredAfterReload": "Session restaurée après le redémarrage de la fenêtre. La lecture n'a pas été interrompue.",
+    "restoredAfterReloadMirror": "Session restaurée après le redémarrage de la fenêtre. La lecture n'a pas été interrompue ; la fenêtre de projection a été fermée — rouvrez-la depuis son bouton."
   },
   "synth": {
     "title": "Synthé #{id}",

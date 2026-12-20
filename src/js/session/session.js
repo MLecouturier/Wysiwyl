@@ -43,6 +43,9 @@ export function createSessionState({
     getMetronomeInput, isProjectionOpen, closeProjection, saveSession,
     hasSaveableContent = () => false,
     onDirtyChange = () => {},
+    // Called on every tracked edit, not only on the dirty transition: the
+    // crash recovery follows the document continuously (session/recovery.js).
+    onEdit = () => {},
 }) {
     const { getVersion } = window.__TAURI__.app;
     const { getCurrentWindow } = window.__TAURI__.window;
@@ -96,6 +99,11 @@ export function createSessionState({
     }
 
     function markDirty() {
+        // Every tracked change — whether the flag was already set or not — is
+        // a candidate for the crash-recovery snapshot (session/recovery.js):
+        // several modules call this directly (projection effect, zones mode),
+        // and the dirty flag only flips once.
+        if (!suppress) onEdit();
         if (suppress || dirty) return;
         dirty = true;
         refreshTitle();
@@ -258,6 +266,7 @@ export function createSessionState({
         setUpdateAvailable,
         refreshTitle,
         getPath: () => currentPath,
+        getDocumentName: () => currentName,
         isDirty: () => dirty,
         canSave,
         beginRestore: () => { suppress = true; },

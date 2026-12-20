@@ -35,6 +35,7 @@ const DOM_ONLY = [
     'src/js/mirror/controls.js',   // builds the effect panel from the registry
     'src/js/mirror/view.js',       // projection window entry (canvases, IPC)
     'src/js/mirror/window.js',     // opens/closes the Tauri window, monitors
+    'src/js/core/notice.js',       // status line: one DOM element and its timer
     'src/js/synth/cards.js',       // builds a card from the HTML template
     'src/js/synth/highlight.js',   // highlight canvas + IPC (state is tested through highlight-model.js)
     'src/js/synth/menu.js',        // popover + copy modal

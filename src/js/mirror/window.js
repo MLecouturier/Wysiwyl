@@ -267,6 +267,33 @@ export function createMirror({
         }
     }
 
+    // Closes a mirror window this instance did not create: after a webview
+    // reload the projection is still on screen but its event source (the old
+    // page) is gone, so it can never be updated again. The restore closes it
+    // and keeps the projection state (effect, zones, layer order) for the
+    // next opening.
+    //
+    // The factory's own startup resync adopts any window carrying the label
+    // (`updateButtonStates`), so the closed window must be forgotten here
+    // too: no `mirror:closed` event follows a destroy.
+    async function closeStray() {
+        let stray = null;
+        try {
+            stray = await WebviewWindow.getByLabel(MIRROR_LABEL);
+        } catch (err) {
+            return; // no window API: nothing to clean
+        }
+        if (!stray) return;
+        try {
+            await stray.destroy();
+        } catch (err) {
+            console.error('Error while closing a stray mirror window:', err);
+        }
+        windowRef = null;
+        creating = false;
+        await updateButtonStates();
+    }
+
     // Playhead cursors: the positions of every playing synth, pushed on
     // each tick (tiny payloads, low frequency — no throttling needed). A
     // muted pixel keeps its position and is drawn at half opacity, matching
@@ -588,6 +615,7 @@ export function createMirror({
     return {
         isOpen,
         destroy,
+        closeStray,
         updateButtonStates,
         pushCursors,
         pushRenumber,

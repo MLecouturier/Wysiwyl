@@ -60,6 +60,7 @@ Créez autant de synthétiseurs indépendants que vous le souhaitez, chacun lisa
 - Sauvegarde/chargement d'un fichier `.wysiwyl` autoportant : image originale (base64 PNG), réglages, LFO et associations, métronome, scènes, et chaque synthé avec sa configuration complète (motifs de lecture compris).
 - Le bouton d'enregistrement de la session est placé à côté de **Parcourir**. Il n'est actif que si le document contient une image, au moins un synthé et des modifications non enregistrées. Dans ce cas, une confirmation propose de sauvegarder avant d'ouvrir un autre fichier ; l'ouverture est verrouillée pendant la lecture. Un document modifié sans image ou sans synthé n'a rien à sauvegarder : il est abandonné sans confirmation (à l'ouverture comme à la fermeture). Tant que la nouvelle session n'est pas enregistrée, la barre de titre affiche le nom de l'image d'origine.
 - Format version 3 (zones en RLE) ; les fichiers plus anciens sont refusés avec un message clair. L'état de lecture n'est pas restauré. Fermer une session sauvegardable avec des modifications non enregistrées propose de sauvegarder.
+- Récupération après plantage : si la vue web est tuée (pression mémoire, page qui ne répond plus) la fenêtre se recharge d'elle-même, et la page restaurée se raccroche au moteur qui a continué de tourner — image, réglages, LFO, scènes, synthés, zones, fichier de session courant et état non enregistré reviennent, lecture comprise. Un bref message le signale ; une fenêtre de projection laissée orpheline par le rechargement est fermée (rouvrez-la depuis son bouton). L'instantané ne vit qu'en mémoire : un lancement normal ne restaure jamais rien.
 
 ### Configuration globale
 Un fichier JSONC — du JSON avec commentaires `//` et `/* */` (ouvert via le bouton engrenage) — regroupe les options globales, appliquées au démarrage ; une fois ouvert il est surveillé et se recharge à chaud. Le fichier est généré avec un commentaire en anglais pour chaque clé, et ces commentaires sont conservés quand l'application le sauvegarde. Clés :
@@ -143,7 +144,7 @@ wysiwyl/
         ├── main.rs  lib.rs  state.rs  error.rs
         ├── config.rs  session.rs  image_processing.rs
         ├── synth.rs  metronome.rs  midi.rs  updater.rs
-        └── fsutil.rs  gate.rs  locks.rs  zone.rs
+        └── fsutil.rs  gate.rs  locks.rs  zone.rs  recovery.rs
 ```
 
 Le backend expose des commandes Tauri pour charger et ajuster les images, gérer les synthétiseurs (zones, lecture, MIDI, mode, tempo, longueurs de note, plages, gammes…), piloter le métronome, persister la configuration et les sessions, et vérifier/installer les mises à jour.

@@ -1,0 +1,26 @@
+// ==========================================================================
+// Transient notice
+// ==========================================================================
+// Short status line over the viewer (crash recovery, ...): one element, one
+// timer, owned by js/core/notice.js. The green accent matches the app's
+// "transient confirmation" semantic.
+@use '../variables' as *;
+
+.app-notice {
+    position: fixed;
+    left: 50%;
+    bottom: 1.5rem;
+    transform: translateX(-50%);
+    z-index: $z-help;
+    max-width: 34rem;
+    padding: .5rem .9rem;
+    background-color: $color-bg-panel;
+    border: 1px solid $color-border;
+    border-left: 3px solid $color-accent-alt;
+    border-radius: $border-radius-base;
+    box-shadow: $shadow-popover;
+    color: $color-text-primary;
+    font-size: $font-size-sm;
+    line-height: 1.4;
+    pointer-events: none;
+}

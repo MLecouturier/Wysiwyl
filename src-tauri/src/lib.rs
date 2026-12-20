@@ -9,6 +9,7 @@ pub mod metronome;
 pub mod midi;
 pub mod open;
 pub mod profiling;
+pub mod recovery;
 pub mod session;
 pub mod state;
 pub mod synth;
@@ -22,7 +23,7 @@ use state::{ImageState, MidiState, SynthState};
 use tauri::Manager;
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -33,6 +34,7 @@ pub fn run() {
         .manage(MidiState::default())
         .manage(updater::PendingUpdate::default())
         .manage(open::PendingOpen::default())
+        .manage(recovery::RecoveryState::default())
         .manage(ConfigState {
             config: std::sync::Mutex::new(config::AppConfig::default()),
             known_mtime: std::sync::atomic::AtomicU64::new(0),
@@ -157,7 +159,26 @@ pub fn run() {
             // --- Auto-update (updater.rs) ---
             updater::check_update,
             updater::install_update,
-        ])
+            // --- Crash recovery (recovery.rs) ---
+            recovery::report_session_ui,
+            recovery::get_live_session,
+        ]);
+
+    // A webview reload (macOS / iOS) follows the death of its Web Content
+    // process: WebKit kills it when the page's main thread stays blocked
+    // (watchdog) or under memory pressure. The engine keeps running
+    // untouched, only the page is gone. Tauri reloads it by default; this
+    // explicit handler does the same and leaves a dated trace, and the
+    // reloaded page reattaches to the live state through recovery.rs.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        eprintln!("[wysiwyl] web content process terminated — reloading the webview");
+        if let Err(e) = webview.reload() {
+            eprintln!("[wysiwyl] failed to reload the webview: {e}");
+        }
+    });
+
+    builder
         .build(tauri::generate_context!())
         .expect("Error while launching the Tauri application")
         .run(|app, event| {

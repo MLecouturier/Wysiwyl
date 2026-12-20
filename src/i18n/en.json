@@ -181,7 +181,9 @@
     "unsavedMessageUntitled": "Do you want to save your session before closing?",
     "saveButton": "Save",
     "dontSaveButton": "Don't save",
-    "cancelButton": "Cancel"
+    "cancelButton": "Cancel",
+    "restoredAfterReload": "Session restored after the window restarted. Playback was never interrupted.",
+    "restoredAfterReloadMirror": "Session restored after the window restarted. Playback was never interrupted; the projection window was closed — reopen it from its button."
   },
   "synth": {
     "title": "Synth #{id}",

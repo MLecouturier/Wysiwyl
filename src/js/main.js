@@ -24,6 +24,8 @@ import { createMetronome, clampBpm } from './audio/metronome.js';
 import { createMirror, MIRROR_SNAPSHOT_MAX_W } from './mirror/window.js';
 import { createMirrorEffectControls } from './mirror/controls.js';
 import { createSessionState, imageNameFromFileName, sessionHasContent, canSaveSession } from './session/session.js';
+import { createRecoveryReporter } from './session/recovery.js';
+import { showNotice } from './core/notice.js';
 import { setSynthColors, setNoteRangeBounds, setScales, refreshScaleSelects, syncSynthScaleWithConfig } from './synth/model.js';
 import { synthElementById } from './synth/model.js';
 import { updateZonesLabel, updateAllSynthZonesLabels, updateNoteRangeInfo } from './synth/model.js';
@@ -708,7 +710,10 @@ function syncSaveSessionButton() {
 }
 
 // Session lifecycle state (path/name, dirty flag, title, unsaved modal,
-// close confirmation): see session/session.js.
+// close confirmation): see session/session.js. The recovery reporter is
+// created further down (it needs the mirror and the session state), so the
+// edit hook only resolves it lazily.
+let recoveryReporter = null;
 const sessionState = createSessionState({
     getMetronomeInput: () => metronome.getInput(),
     isProjectionOpen: () => mirror.isOpen(),
@@ -716,6 +721,7 @@ const sessionState = createSessionState({
     saveSession: () => saveCurrentSession(),
     hasSaveableContent,
     onDirtyChange: syncSaveSessionButton,
+    onEdit: () => recoveryReporter?.schedule(),
 });
 sessionState.refreshTitle();
 syncSaveSessionButton();
@@ -776,6 +782,9 @@ async function saveCurrentSession() {
         if (!path) return false; // save dialog canceled
         sessionState.setPath(path);
         sessionState.setDirty(false);
+        // The document now has a file: the recovery snapshot follows, so a
+        // crash right after a save still knows where to re-save.
+        recoveryReporter?.schedule();
         return true;
     } catch (err) {
         console.error('Error while saving the session:', err);
@@ -812,13 +821,17 @@ function teardownSynthUi() {
 // Rebuilds the whole UI from a loaded session. The backend already holds
 // the session's image and synths (the session restore swapped them) and
 // the transport was stopped by openFile.
-async function applyLoadedSession(session) {
+//
+// `live` is the crash-recovery path (see restoreLiveSession): the engine is
+// untouched and may be playing, so the transport is adopted instead of
+// stopped, and the document keeps its own path / dirty flag.
+async function applyLoadedSession(session, { live = false } = {}) {
     // The whole UI rebuild below assigns values programmatically: the
     // dirty tracking must not see it as user edits
     sessionState.beginRestore();
 
     try {
-        metronome.markStopped();
+        if (!live) metronome.markStopped();
         teardownSynthUi();
 
         // Restore the image and its processing settings (the backend already
@@ -942,9 +955,56 @@ async function applyLoadedSession(session) {
     }
     if (pruned) mirror.pushEffect(); // keep an open mirror in sync
 
-    sessionState.setPath(session.path);
-    sessionState.setDirty(false);
+    sessionState.setPath(session.path ?? null);
+    // A live restore puts the document name and the unsaved-changes flag back
+    // where they were: the crash did not save anything.
+    if (live && !session.path && session.document_name) {
+        sessionState.setDocumentName(session.document_name);
+    }
+    sessionState.setDirty(live ? !!session.dirty : false);
     resetHistory(); // a loaded session is a fresh undo baseline
+
+    if (live) await adoptLiveTransport(session);
+    // The rebuilt document is what a later crash must restore: report it now
+    // rather than leaving the previous document's snapshot in place.
+    recoveryReporter?.schedule();
+    await recoveryReporter?.flush();
+}
+
+// Reattaches the rebuilt cards and the transport UI to what the engine is
+// actually doing: a webview reload does not stop playback, so the synths
+// the backend is still running must show as playing (and the metronome as
+// running) instead of starting idle and silently diverging.
+async function adoptLiveTransport(session) {
+    for (const entry of session.playback ?? []) {
+        const id = Number(entry?.id);
+        if (!Number.isFinite(id)) continue;
+        const state = entry.state === 'playing' || entry.state === 'armed' ? entry.state : 'stopped';
+        setSynthState(id, state);
+        const el = synthElementById(id);
+        if (el) setSynthControlsLocked(el, state !== 'stopped');
+    }
+    syncPlayAllButton();
+    updateImageControlsLockState();
+    await metronome.syncRunning();
+}
+
+// Reattaches the whole UI to the live engine after a webview reload. Tauri
+// reloads the page when the Web Content process dies (memory pressure,
+// watchdog kill on a stuck main thread); the backend keeps the image, the
+// synths and the transport running (see src-tauri/src/recovery.rs). The
+// payload has the shape of a loaded session, plus the document's own path /
+// dirty flag and each synth's transport state.
+async function restoreLiveSession(session) {
+    // The page's announcement high-water marks restarted with it: the
+    // backend keeps counting, so the lead starts from a clean slate.
+    cursorLead.cancelAll();
+    await applyLoadedSession(session, { live: true });
+    // The projection window was closed just above when it survived the
+    // reload: tell the user how to get it back.
+    showNotice(t(session.mirror_open
+        ? 'session.restoredAfterReloadMirror'
+        : 'session.restoredAfterReload'));
 }
 
 // Opening an image starts a new document: every synth and every image
@@ -964,6 +1024,10 @@ async function applyLoadedImageAsNewDocument(image, fileName) {
     sessionState.setPath(null);
     sessionState.setDocumentName(imageNameFromFileName(fileName));
     sessionState.markDirty();
+    // The replaced document is what a crash must restore from now on: drop
+    // any pending report of the previous one by flushing immediately.
+    recoveryReporter?.schedule();
+    await recoveryReporter?.flush();
 }
 
 // The merged Open action: one native picker for images and sessions, then
@@ -1453,8 +1517,51 @@ window.__TAURI__.event.listen('synth-pixel-tick', (event) => {
     if (!alreadyShown) drawSynthPixel(id, cursor, muted, tickW, tickH);
 }).catch(err => console.error('Error in synth-pixel-tick listener:', err));
 
+// ---------- Crash recovery ----------
+// Reports the frontend-owned half of the session (sliders, colors, LFOs,
+// scenes, projection effect, current file) so a reloaded page can rebuild the
+// whole UI from the live engine state — see session/recovery.js and
+// src-tauri/src/recovery.rs. The bus listeners register only now: the restore
+// below must not report its own half-built DOM.
+recoveryReporter = createRecoveryReporter({
+    buildUi: buildSessionUi,
+    getPath: () => sessionState.getPath(),
+    getDocumentName: () => sessionState.getDocumentName(),
+    isDirty: () => sessionState.isDirty(),
+    isMirrorOpen: () => mirror.isOpen(),
+});
+appEvents.on('session-dirty', () => recoveryReporter.schedule());
+appEvents.on('synth-list-changed', () => recoveryReporter.schedule());
+// The page going away (window closed, document replaced by a native close)
+// is the last chance to report a pending change.
+window.addEventListener('pagehide', () => recoveryReporter.flush());
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') recoveryReporter.flush();
+});
+
+// A projection window left on screen by the previous page has no event source
+// any more: close it (its effect and zones state ride with the session, for a
+// later opening).
+await mirror.closeStray();
+
+// A live session at boot means this page is coming back from a reload: a
+// fresh process has no snapshot, so the backend only holds one when this very
+// process already ran a page. Reattach to it instead of showing an empty
+// window — the engine (image, synths, transport) never stopped.
+try {
+    const live = await invoke('get_live_session');
+    if (live) await restoreLiveSession(live);
+} catch (err) {
+    console.error('Error while restoring the live session:', err);
+}
+// Seed the snapshot for the document in place (a fresh boot has nothing the
+// backend can restore, which it ignores until an image is loaded).
+recoveryReporter.schedule();
+await recoveryReporter.flush();
+
 // Quickstart guide: opened on the first launch and after every update (the
 // config stores the dismissed version), and at any time from the footer
-// button. Wired last so the whole UI exists when the modal opens.
+// button. Wired last so the whole UI exists when the modal opens, and after
+// the restore so it opens on top of the restored document.
 initQuickstart({ config: configPromise });
 

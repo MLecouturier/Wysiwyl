@@ -340,6 +340,13 @@ export function createMetronome({ isPlaying, updateZonesLabels, onIdle }) {
         ensureStarted,
         stopIfIdle,
         markStopped: () => { running = false; resetBeatDisplay(); },
+        // Resynchronizes the local flag with the engine without starting or
+        // stopping anything: a reloaded page adopts a metronome that kept
+        // running for the synths the backend is still playing.
+        syncRunning: async () => {
+            running = await invoke('is_metronome_running').catch(() => false);
+            return running;
+        },
         isRunning: () => running,
         refreshTempoState,
         setBeatsPerBar,
